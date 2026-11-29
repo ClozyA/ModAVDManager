@@ -130,15 +130,21 @@ export async function importKernelSU(files) {
 // kernelsu.js): games may notice the root, and the way back when the instance no longer boots (the instance's
 // 移除 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
 export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
-// The known issue said with it (ModAVD/ModAVD#309: with kernelsu.ko loaded, /data does not unmount in time at shutdown).
+// The known issues said with it (ModAVD/ModAVD#309: with kernelsu.ko loaded, /data does not unmount in time at shutdown;
+// ModAVD/ModAVD#311: its syscall hooks make every system call slower).
 export const KSU_KNOWN = t('已知问题：启用 KernelSU 的实例每次关机会多等几秒，下次开机会多做一遍磁盘检查；原因还在查，见 {issue}。');
+export const KSU_KNOWN_PERF = t('已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 {issue}。');
 const KSU_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/309';
+const KSU_PERF_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/311';
 
-// The warning box with both, for this block and the question before 启用.
+const issueLink = (href, text) => h('a', { href, target: '_blank', rel: 'noopener noreferrer', text });
+
+// The warning box with all of them, for this block and the question before 启用.
 export function ksuRiskNote() {
-  const issue = h('a', { href: KSU_ISSUE, target: '_blank', rel: 'noopener noreferrer', text: 'ModAVD/ModAVD#309' });
   return h('div', { class: 'note-box tone-warn' }, icon('alert'),
-    h('span', {}, KSU_RISK, h('br'), tNode(KSU_KNOWN, { issue })));
+    h('span', {}, KSU_RISK,
+      h('br'), tNode(KSU_KNOWN, { issue: issueLink(KSU_ISSUE, 'ModAVD/ModAVD#309') }),
+      h('br'), tNode(KSU_KNOWN_PERF, { issue: issueLink(KSU_PERF_ISSUE, 'ModAVD/ModAVD#311') })));
 }
 
 export function ksuBox() {

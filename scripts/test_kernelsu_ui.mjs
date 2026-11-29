@@ -252,6 +252,27 @@ test('the block says the known shutdown issue and links it', async () => {
   assert.equal(link.getAttribute('target'), '_blank');
 });
 
+test('the block says the known performance issue and links it', async () => {
+  const { b } = await ksuBlock(KSU.download);
+  const text = b.el.textContent;
+  assert.match(text, /系统调用会变慢/);
+  assert.match(text, /性能会比不启用时低一些/);
+  assert.match(text, /ModAVD\/ModAVD#311/);
+  assert.doesNotMatch(text, /\{issue\}|%/); // no placeholder left, no figure
+  const link = all(b.el).find(x => x.tagName === 'A' && x.getAttribute('href') === 'https://github.com/ModAVD/ModAVD/issues/311');
+  assert.ok(link, 'a link to the issue');
+  assert.equal(link.textContent, 'ModAVD/ModAVD#311');
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+  // each known issue on its own line, the performance one after the shutdown one
+  const span = all(b.el).find(x => x.childNodes.includes(link));
+  const kids = [...span.childNodes];
+  const i309 = kids.findIndex(x => x.tagName === 'A' && x.textContent === 'ModAVD/ModAVD#309');
+  const i311 = kids.indexOf(link);
+  assert.ok(i309 >= 0 && i311 > i309, 'performance issue after the shutdown one');
+  assert.ok(kids.slice(i309 + 1, i311).some(x => x.tagName === 'BR'), 'on its own line');
+});
+
 test('下载 KernelSU 组件 can be clicked only when the official module can be downloaded', async () => {
   const off = await ksuBlock(KSU.ready);
   assert.equal(off.b.download.disabled, true);
