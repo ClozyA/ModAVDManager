@@ -21,6 +21,7 @@ const (
 	kernelSUSourceKey        = "ModAVD.Source"
 	kernelSUKernelVersionKey = "ModAVD.KernelVersion"
 	kernelSULKMVerMagicKey   = "ModAVD.LKMVerMagic"
+	kernelSULKMSHA256Key     = "ModAVD.LKMSHA256"
 	maxKernelSULKMBytes      = 16 << 20
 )
 
@@ -39,14 +40,15 @@ type KernelSUFile struct {
 
 // KernelSUStatus describes the root's KernelSU component files under <sdk>\kernelsu.
 type KernelSUStatus struct {
-	Dir              string         `json:"dir"`
-	Ready            bool           `json:"ready"`
-	Source           string         `json:"source"`
-	Version          string         `json:"version"`
-	KernelVersion    string         `json:"kernel_version"`
-	LKMVerMagic      string         `json:"lkm_vermagic,omitempty"`
-	Files            []KernelSUFile `json:"files"`
-	InstallSupported bool           `json:"install_supported"`
+	Dir               string         `json:"dir"`
+	Ready             bool           `json:"ready"`
+	Source            string         `json:"source"`
+	Version           string         `json:"version"`
+	KernelVersion     string         `json:"kernel_version"`
+	LKMVerMagic       string         `json:"lkm_vermagic,omitempty"`
+	Files             []KernelSUFile `json:"files"`
+	DownloadAvailable bool           `json:"download_available"`
+	InstallSupported  bool           `json:"install_supported"`
 }
 
 // KernelSUImportResult is the result of ImportKernelSU (`components import-ksu`).
@@ -59,18 +61,18 @@ type KernelSUImportResult struct {
 	Status   KernelSUStatus `json:"status"`
 }
 
-// ExpectedKernelVersion reads the system image's kernel-ranchu release prefix (e.g. "6.1.23")
+// ExpectedKernelVersion reads the system image's kernel-ranchu release release
 // from r's RuntimeSDK, falling back to the profile default when the system image is not present yet.
 func ExpectedKernelVersion(r *root.Root) string {
 	profile := kernelSUProfile()
 	if r == nil {
-		return profile.KernelVersion
+		return profile.KernelRelease
 	}
 	kernelPath := filepath.Join(r.RuntimeSDK(), root.SystemImageDir, "kernel-ranchu")
-	if _, prefix, err := kernelsu.ReadKernelRelease(kernelPath); err == nil && prefix != "" {
-		return prefix
+	if release, _, err := kernelsu.ReadKernelRelease(kernelPath); err == nil && release != "" {
+		return release
 	}
-	return profile.KernelVersion
+	return profile.KernelRelease
 }
 
 // KernelSUState reads r's KernelSU component files (in the SDK the instances run on).
@@ -79,10 +81,11 @@ func KernelSUState(r *root.Root) KernelSUStatus {
 	dir := filepath.Join(r.RuntimeSDK(), root.KernelSUDir)
 	wantKernel := ExpectedKernelVersion(r)
 	st := KernelSUStatus{
-		Dir:              dir,
-		KernelVersion:    wantKernel,
-		Files:            make([]KernelSUFile, 0, len(profile.Files)),
-		InstallSupported: root.CurrentPlatform().Windows(),
+		Dir:               dir,
+		KernelVersion:     wantKernel,
+		Files:             make([]KernelSUFile, 0, len(profile.Files)),
+		InstallSupported:  root.CurrentPlatform().Windows(),
+		DownloadAvailable: root.CurrentPlatform().Windows() && kernelSUDownloadReady(profile) && wantKernel == profile.KernelRelease,
 	}
 	all := true
 	for _, f := range profile.Files {
@@ -95,24 +98,32 @@ func KernelSUState(r *root.Root) KernelSUStatus {
 				size = fi.Size()
 				if fi.Size() <= maxKernelSULKMBytes {
 					if data, rerr := os.ReadFile(p); rerr == nil {
-						if vm, verr := kernelsu.ValidateLKM(data, wantKernel); verr == nil {
+						if vm, verr := validateKernelSULKM(data, wantKernel, f, storedLKMDigest(dir)); verr == nil {
 							present = true
 							st.LKMVerMagic = vm
 						}
 					}
 				}
 			} else {
-				present = fi.Size() == f.Size
+				if fi.Size() == f.Size {
+					data, err := os.ReadFile(p)
+					sum := sha256.Sum256(data)
+					present = err == nil && strings.EqualFold(hex.EncodeToString(sum[:]), f.SHA256)
+				}
 			}
 		}
 		all = all && present
+		downloadURL := f.DownloadURL
+		if f.IsLKM && !st.DownloadAvailable {
+			downloadURL = ""
+		}
 		st.Files = append(st.Files, KernelSUFile{
 			Name:        f.Name,
 			Aliases:     append([]string(nil), f.Aliases...),
 			Size:        size,
 			Present:     present,
 			IsLKM:       f.IsLKM,
-			DownloadURL: f.DownloadURL,
+			DownloadURL: downloadURL,
 		})
 	}
 	st.Version = root.Revision(dir)
@@ -123,7 +134,7 @@ func KernelSUState(r *root.Root) KernelSUStatus {
 			st.LKMVerMagic = values[kernelSULKMVerMagicKey]
 		}
 	}
-	st.Ready = all && strings.EqualFold(st.Version, profile.Version)
+	st.Ready = st.InstallSupported && all && strings.EqualFold(st.Version, profile.Version)
 	return st
 }
 
@@ -131,6 +142,9 @@ func KernelSUState(r *root.Root) KernelSUStatus {
 // on dir. Returns nil when ready, or an explanatory error.
 func KernelSUComplete(dir, wantKernel string) error {
 	profile := kernelSUProfile()
+	if wantKernel != profile.KernelRelease {
+		return fmt.Errorf("KernelSU 不支持完整版本为 %s 的内核", wantKernel)
+	}
 	for _, f := range profile.Files {
 		p := filepath.Join(dir, f.Name)
 		fi, err := os.Stat(p)
@@ -145,7 +159,7 @@ func KernelSUComplete(dir, wantKernel string) error {
 			if err != nil {
 				return fmt.Errorf("读不了 %s: %w", f.Name, err)
 			}
-			if _, err := kernelsu.ValidateLKM(data, wantKernel); err != nil {
+			if _, err := validateKernelSULKM(data, wantKernel, f, storedLKMDigest(dir)); err != nil {
 				return fmt.Errorf("%s 校验失败: %w", f.Name, err)
 			}
 			continue
@@ -166,6 +180,32 @@ func KernelSUComplete(dir, wantKernel string) error {
 		return fmt.Errorf("source.properties 版本不匹配（是 %q，应为 %q）", rev, profile.Version)
 	}
 	return nil
+}
+
+func storedLKMDigest(dir string) string {
+	data, err := root.ReadFileShared(filepath.Join(dir, "source.properties"))
+	if err != nil {
+		return ""
+	}
+	_, values := root.ReadKeyValues(data, false)
+	return values[kernelSULKMSHA256Key]
+}
+
+func validateKernelSULKM(data []byte, release string, file kernelsu.File, trusted string) (string, error) {
+	if trusted == "" {
+		trusted = file.SHA256
+		if file.Size > 0 && int64(len(data)) != file.Size {
+			return "", fmt.Errorf("KernelSU 模块大小与固定清单不符")
+		}
+	}
+	if decoded, err := hex.DecodeString(trusted); err != nil || len(decoded) != sha256.Size {
+		return "", fmt.Errorf("没有可信的 KernelSU 模块 SHA-256")
+	}
+	sum := sha256.Sum256(data)
+	if !strings.EqualFold(trusted, hex.EncodeToString(sum[:])) {
+		return "", fmt.Errorf("KernelSU 模块 SHA-256 与固定值不符")
+	}
+	return kernelsu.ValidateLKM(data, release)
 }
 
 // KernelSUImportFiles turns CLI paths into ImportFiles: regular files are taken as-is;
@@ -280,7 +320,10 @@ func ImportKernelSU(ctx context.Context, r *root.Root, files []ImportFile, o Opt
 	f.clearStaging()
 
 	wantKernel := ExpectedKernelVersion(r)
-	items, err := classifyKernelSUImport(files, profile, wantKernel)
+	if wantKernel != profile.KernelRelease {
+		return nil, importRejected(ImportReasonMismatch, "KernelSU 不支持完整版本为 %s 的内核", wantKernel)
+	}
+	items, err := classifyKernelSUImport(files, profile, wantKernel, strings.ToLower(strings.TrimSpace(o.KernelSULKMSHA256)))
 	if err != nil {
 		return nil, err
 	}
@@ -313,13 +356,14 @@ func ImportKernelSU(ctx context.Context, r *root.Root, files []ImportFile, o Opt
 		f.where = "校验 " + it.name()
 		f.say(fmt.Sprintf("校验 %s（%s）…", it.name(), want.Name))
 		if want.IsLKM {
+			if have[it.slot] {
+				return nil, importRejected(ImportReasonMismatch, "一次只能导入一个 kernelsu.ko")
+			}
 			sum := sha256.Sum256(it.lkmBytes)
 			importedLKMHash = hex.EncodeToString(sum[:])
 			vermagic = it.vermagic
-			if !have[it.slot] {
-				if err := os.WriteFile(filepath.Join(out, want.Name), it.lkmBytes, 0o644); err != nil {
-					return nil, errs.Wrap(errs.Internal, err, "写不了 "+want.Name+"："+err.Error())
-				}
+			if err := os.WriteFile(filepath.Join(out, want.Name), it.lkmBytes, 0o644); err != nil {
+				return nil, errs.Wrap(errs.Internal, err, "写不了 "+want.Name+"："+err.Error())
 			}
 			have[it.slot] = true
 		} else {
@@ -366,7 +410,9 @@ func ImportKernelSU(ctx context.Context, r *root.Root, files []ImportFile, o Opt
 		existingPath := filepath.Join(target, pf.Name)
 		if pf.IsLKM {
 			if data, rerr := os.ReadFile(existingPath); rerr == nil && len(data) > 0 && len(data) <= maxKernelSULKMBytes {
-				if vm, verr := kernelsu.ValidateLKM(data, wantKernel); verr == nil {
+				if vm, verr := validateKernelSULKM(data, wantKernel, pf, storedLKMDigest(target)); verr == nil {
+					sum := sha256.Sum256(data)
+					importedLKMHash = hex.EncodeToString(sum[:])
 					if werr := os.WriteFile(filepath.Join(out, pf.Name), data, 0o644); werr == nil {
 						vermagic = vm
 						res.Kept = append(res.Kept, pf.Name)
@@ -395,9 +441,9 @@ func ImportKernelSU(ctx context.Context, r *root.Root, files []ImportFile, o Opt
 			WithAdvice("请把 KernelSU 所需的五个文件一起导入：" + strings.Join(kernelSUNames(profile), "、"))
 	}
 
-	props := fmt.Sprintf("Pkg.Desc=KernelSU LKM and tools for ModAVD.\nPkg.Revision=%s\n%s=%s\n%s=%s\n%s=%s\n",
+	props := fmt.Sprintf("Pkg.Desc=KernelSU LKM and tools for ModAVD.\nPkg.Revision=%s\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n",
 		profile.Version, kernelSUSourceKey, PlayStoreFromImport,
-		kernelSUKernelVersionKey, wantKernel, kernelSULKMVerMagicKey, vermagic)
+		kernelSUKernelVersionKey, wantKernel, kernelSULKMVerMagicKey, vermagic, kernelSULKMSHA256Key, importedLKMHash)
 	if err := os.WriteFile(filepath.Join(out, "source.properties"), []byte(props), 0o644); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "写不了 source.properties："+err.Error())
 	}
@@ -447,7 +493,7 @@ func (f *fetcher) placeKernelSU(extracted, target, wantKernel string) (setAside 
 	return setAside, nil
 }
 
-func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKernel string) ([]ksuImportItem, error) {
+func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKernel, trusted string) ([]ksuImportItem, error) {
 	lkmSlot := -1
 	for k, f := range profile.Files {
 		if f.IsLKM {
@@ -478,10 +524,10 @@ func classifyKernelSUImport(files []ImportFile, profile kernelsu.Profile, wantKe
 				if rerr != nil {
 					return nil, errs.Wrap(errs.Internal, rerr, "读不了 "+in.name()+"："+rerr.Error())
 				}
-				vm, verr := kernelsu.ValidateLKM(data, wantKernel)
+				vm, verr := validateKernelSULKM(data, wantKernel, profile.Files[lkmSlot], trusted)
 				if verr != nil {
 					return nil, importRejected(ImportReasonMismatch, "%s 不是匹配当前系统镜像内核（%s）的 KernelSU 内核模块：%v", in.name(), wantKernel, verr).
-						WithAdvice("请使用 ModAVD CI 针对当前系统镜像内核编译的 kernelsu.ko（不是官方通用 KMI 预编译版）")
+						WithAdvice("请用与当前内核完全匹配的受信构建，自编模块需用 --lkm-sha256 显式确认 SHA-256")
 				}
 				it.slot = lkmSlot
 				it.lkmBytes = data

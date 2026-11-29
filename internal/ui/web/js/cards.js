@@ -357,13 +357,13 @@ function storeItems(inst, i, held) {
 }
 
 function ksuItems(inst, i, held) {
+  if (!S.list?.game_import_supported && !S.components?.kernelsu?.install_supported) return [];
+  const remove = { label: t('移除 KernelSU…'), icon: 'x', disabled: held, run: () => openKernelSU(i, 'uninstall') };
   if (inst.kernelsu) {
-    return [
-      { label: t('导入 KernelSU 模块…'), icon: 'download', disabled: held, run: () => openKernelSUModules(i) },
-      { label: t('移除 KernelSU…'), icon: 'x', disabled: held, run: () => openKernelSU(i, 'uninstall') },
-    ];
+    return [{ label: t('导入 KernelSU 模块…'), icon: 'download', disabled: held, run: () => openKernelSUModules(i) }, remove];
   }
-  return [{ label: t('启用 KernelSU…'), icon: 'plus', disabled: held, run: () => openKernelSU(i, 'install') }];
+  const enable = { label: t('启用 KernelSU（实验）…'), icon: 'plus', disabled: held, run: () => openKernelSU(i, 'install') };
+  return inst.kernelsu_partial ? [enable, remove] : [enable];
 }
 
 // 报告 GLES 3.2（实验）: InstanceInfo.gles32. Boots the instance cold once (gles32.js asks first); the line lives in the

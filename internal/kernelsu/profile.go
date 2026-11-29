@@ -5,17 +5,24 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 )
 
 // ComponentVersion is the KernelSU release version pinned by the built-in component profile.
-const ComponentVersion = "3.3.1"
+const (
+	ComponentVersion  = "3.3.1"
+	KernelVersionCode = "32680"
+	KernelUAPIVersion = "5"
+	// Set all three values after the verified KernelSU LKM is first attached to a ModAVD Release.
+	OfficialLKMSize        = 0
+	OfficialLKMSHA256      = ""
+	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v3.3.1-a14-6.1/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
+)
 
 // File describes one file stored in <sdk>\kernelsu.
 // When SHA256 is non-empty, both Size and SHA256 are pinned (exact match required).
-// When IsLKM is true, the file is verified as an x86_64 KernelSU LKM whose vermagic matches
-// the system image's kernel-ranchu release (so CI-built and user-built modules for the exact
-// kernel both pass, while mismatched KMI builds such as 6.1.166 are rejected before boot).
+// An LKM without a published SHA-256 requires an explicitly trusted digest at import.
 type File struct {
 	Name        string   // canonical name inside <sdk>\kernelsu
 	Aliases     []string // upstream release filenames accepted during directory/file import
@@ -28,6 +35,7 @@ type File struct {
 // Profile is the KernelSU component manifest for one host/guest target.
 type Profile struct {
 	Version       string
+	KernelSHA256  string // SHA-256 of the stock bzImage
 	KernelRelease string // expected kernel-ranchu release string on the stock system image
 	KernelVersion string // expected vermagic prefix (e.g. "6.1.23")
 	Files         []File
@@ -37,6 +45,7 @@ type Profile struct {
 var WindowsX64API34Profile = Profile{
 	Version:       ComponentVersion,
 	KernelRelease: "6.1.23-android14-4-00257-g7e35917775b8-ab9964412",
+	KernelSHA256:  "b1e5cd842220175a4c07be9a2bcf5beb7b336794b00cf9b7b53abf35557b24df",
 	KernelVersion: "6.1.23",
 	Files: []File{
 		{
@@ -45,7 +54,7 @@ var WindowsX64API34Profile = Profile{
 				"kernelsu.ko",
 				"a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko",
 			},
-			IsLKM: true,
+			IsLKM: true, Size: OfficialLKMSize, SHA256: OfficialLKMSHA256, DownloadURL: OfficialLKMDownloadURL,
 		},
 		{
 			Name:        "ksuinit",
@@ -82,6 +91,9 @@ var WindowsX64API34Profile = Profile{
 func CurrentProfile() Profile {
 	return WindowsX64API34Profile
 }
+
+// KernelSU 3.3.1 validates module identifiers with this grammar.
+var ModuleID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]+$`)
 
 // ModuleArchiveMeta is the metadata read from a KernelSU module zip's module.prop before flashing.
 type ModuleArchiveMeta struct {
@@ -123,7 +135,7 @@ func InspectModuleZip(zipPath string) (ModuleArchiveMeta, error) {
 
 	props := parseModuleProps(io.LimitReader(rc, 64<<10))
 	id := strings.TrimSpace(props["id"])
-	if id == "" {
+	if !ModuleID.MatchString(id) {
 		return ModuleArchiveMeta{}, fmt.Errorf("module.prop 缺少有效的 id 字段")
 	}
 	meta := ModuleArchiveMeta{

@@ -2,6 +2,7 @@ package kernelsu
 
 import (
 	"bytes"
+	"debug/elf"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -54,39 +55,62 @@ func parseBzImageRelease(buf []byte) (release, versionPrefix string, err error) 
 	return release, versionPrefix, nil
 }
 
-// ValidateLKM checks that koBytes is an x86_64 relocatable ELF Linux kernel module named "kernelsu"
-// whose vermagic matches expectedVersionPrefix (when non-empty, e.g. "6.1.23").
-// Returns the extracted vermagic string on success.
-func ValidateLKM(koBytes []byte, expectedVersionPrefix string) (string, error) {
-	// ELF64 little-endian relocatable object for x86_64 (EM_X86_64 = 62).
-	if len(koBytes) < 64 || !bytes.Equal(koBytes[:4], []byte{0x7f, 'E', 'L', 'F'}) {
-		return "", fmt.Errorf("不是有效的 ELF 内核模块")
+// ValidateLKM reads the kernel loader metadata for a non-unloadable x86_64 KernelSU LKM.
+func ValidateLKM(koBytes []byte, expectedRelease string) (string, error) {
+	module, err := elf.NewFile(bytes.NewReader(koBytes))
+	if err != nil || module.Class != elf.ELFCLASS64 || module.Data != elf.ELFDATA2LSB ||
+		module.Type != elf.ET_REL || module.Machine != elf.EM_X86_64 {
+		return "", fmt.Errorf("不是有效的 x86_64 ELF 内核模块")
 	}
-	if koBytes[4] != 2 || koBytes[5] != 1 {
-		return "", fmt.Errorf("内核模块不是 64 位小端 ELF")
+	defer module.Close()
+	var sec *elf.Section
+	for _, candidate := range module.Sections {
+		if candidate.Flags&elf.SHF_COMPRESSED != 0 {
+			return "", fmt.Errorf("KernelSU 内核模块不能含压缩 ELF 节")
+		}
+		if candidate.Name == ".modinfo" {
+			if sec != nil {
+				return "", fmt.Errorf("模块缺少有效的 .modinfo 节")
+			}
+			sec = candidate
+		}
 	}
-	eType := binary.LittleEndian.Uint16(koBytes[16:18])
-	eMachine := binary.LittleEndian.Uint16(koBytes[18:20])
-	if eType != 1 || eMachine != 62 {
-		return "", fmt.Errorf("内核模块架构或类型不对（type=%d machine=%d，应为 x86_64 ET_REL）", eType, eMachine)
+	if sec == nil || sec.Type != elf.SHT_PROGBITS || sec.Size > uint64(len(koBytes)) {
+		return "", fmt.Errorf("模块缺少有效的 .modinfo 节")
 	}
-	if !bytes.Contains(koBytes, []byte("name=kernelsu\x00")) {
-		return "", fmt.Errorf("模块 modinfo 里没有 name=kernelsu")
+	info, err := sec.Data()
+	if err != nil || len(info) == 0 || info[len(info)-1] != 0 {
+		return "", fmt.Errorf("读不了模块的 .modinfo 节")
 	}
-	idx := bytes.Index(koBytes, []byte("vermagic="))
-	if idx < 0 {
-		return "", fmt.Errorf("模块缺少 vermagic 字段")
+	var name, vermagic string
+	for _, entry := range strings.Split(string(info), "\x00") {
+		key, value, _ := strings.Cut(entry, "=")
+		switch key {
+		case "name":
+			if name != "" || value != "kernelsu" {
+				return "", fmt.Errorf("模块 modinfo 里没有唯一的 name=kernelsu")
+			}
+			name = value
+		case "vermagic":
+			if vermagic != "" || value == "" {
+				return "", fmt.Errorf("模块缺少唯一的 vermagic")
+			}
+			vermagic = strings.TrimSpace(value)
+		}
 	}
-	rest := koBytes[idx+len("vermagic="):]
-	nul := bytes.IndexByte(rest, 0)
-	if nul <= 0 {
-		return "", fmt.Errorf("模块 vermagic 字段不完整")
+	if name == "" {
+		return "", fmt.Errorf("模块 modinfo 里没有唯一的 name=kernelsu")
 	}
-	vermagic := strings.TrimSpace(string(rest[:nul]))
-	if expectedVersionPrefix != "" {
-		verField := strings.Fields(vermagic)
-		if len(verField) == 0 || (verField[0] != expectedVersionPrefix && !strings.HasPrefix(verField[0], expectedVersionPrefix+"-")) {
-			return vermagic, fmt.Errorf("内核模块 vermagic 为「%s」，与当前系统镜像内核（%s）不匹配", vermagic, expectedVersionPrefix)
+	if fields := strings.Fields(vermagic); len(fields) == 0 || fields[0] != expectedRelease {
+		return vermagic, fmt.Errorf("内核模块 vermagic 为「%s」，与当前系统镜像内核（%s）不匹配", vermagic, expectedRelease)
+	}
+	symbols, err := module.Symbols()
+	if err != nil {
+		return "", fmt.Errorf("读不了 KernelSU 模块符号表")
+	}
+	for _, sym := range symbols {
+		if sym.Name == "cleanup_module" && sym.Section != elf.SHN_UNDEF {
+			return "", fmt.Errorf("KernelSU 模块仍支持在线卸载，不能启用")
 		}
 	}
 	return vermagic, nil

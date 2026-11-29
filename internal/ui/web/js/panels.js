@@ -171,7 +171,7 @@ export function openCheck(opts) {
     requestAnimationFrame(() => {
       if (ctl.closed) return;
       ksu.el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-      const target = [ksu.own].find((x) => !x.closest('[hidden]') && x.getAttribute('aria-disabled') !== 'true');
+      const target = [ksu.download, ksu.own].find((x) => !x.disabled && !x.closest('[hidden]') && x.getAttribute('aria-disabled') !== 'true');
       (target || ksu.el).focus({ preventScroll: true });
       ksu.el.classList.add('flash');
       setTimeout(() => ksu.el.classList.remove('flash'), 1600);

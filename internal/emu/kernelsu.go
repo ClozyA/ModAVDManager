@@ -3,10 +3,10 @@ package emu
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -23,6 +23,7 @@ import (
 
 const (
 	kernelSUMetaKey     = "kernelsu"
+	kernelSUOwnedKey    = "kernelsuManagedData"
 	kernelSURamdiskName = "modavd-ramdisk.img"
 	kernelSUGuestTmpDir = "/data/local/tmp/modavd-ksu"
 	kernelSUPushTimeout = 3 * time.Minute
@@ -36,8 +37,6 @@ const (
 	KernelSUReasonNotInstalled = "kernelsu_not_installed"
 	KernelSUReasonUnsupported  = "unsupported_guest"
 )
-
-var validKernelSUModuleID = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // ksuBool decodes ksud module list booleans which may be JSON strings ("true"/"false") or JSON booleans.
 type ksuBool bool
@@ -130,34 +129,49 @@ var (
 		}
 		return sr.Warnings, m.waitQemuGone(ctx, i)
 	}
-	ksuFilesReady   = func(dir, wantKernel string) error { return components.KernelSUComplete(dir, wantKernel) }
-	ksuPatchRamdisk = kernelsu.PatchRamdiskFile
-	ksuGuestInstall = (*Manager).runKernelSUGuestInstall
-	ksuGuestStatus  = (*Manager).runKernelSUGuestStatus
-	ksuGuestPurge   = (*Manager).runKernelSUGuestPurge
-	ksuGuestModInst = (*Manager).runKernelSUGuestModuleInstall
-	ksuGuestModRem  = (*Manager).runKernelSUGuestModuleRemove
+	ksuFilesReady = func(dir, kernel string) error {
+		profile := kernelsu.CurrentProfile()
+		if fileSHA256(kernel) != profile.KernelSHA256 {
+			return fmt.Errorf("目标镜像内核 SHA-256 与固定清单不匹配")
+		}
+		return components.KernelSUComplete(dir, profile.KernelRelease)
+	}
+	ksuPatchRamdisk   = kernelsu.PatchRamdiskFile
+	ksuGuestInstall   = (*Manager).runKernelSUGuestInstall
+	ksuGuestDataCheck = (*Manager).runKernelSUGuestDataCheck
+	ksuGuestStatus    = (*Manager).runKernelSUGuestStatus
+	ksuGuestPurge     = (*Manager).runKernelSUGuestPurge
+	ksuGuestModInst   = (*Manager).runKernelSUGuestModuleInstall
+	ksuGuestModRem    = (*Manager).runKernelSUGuestModuleRemove
 )
 
 func kernelSURamdiskPath(r *root.Root, i int) string {
 	return filepath.Join(avd.Dir(r, i), kernelSURamdiskName)
 }
 
-func (m *Manager) kernelSULaunchArgs(i int) []string {
-	p := kernelSURamdiskPath(m.Root, i)
-	fi, err := os.Stat(p)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() <= 0 {
+func (m *Manager) kernelSULaunchArgsFor(in *avd.Instance) []string {
+	i := in.Index
+	if !kernelSURecord(m.Root.InstanceMeta(i)) {
 		return nil
 	}
-	return []string{"-ramdisk", p}
+	path := kernelSURamdiskPath(m.Root, i)
+	if err := m.checkKernelSUProof(in, path); err != nil {
+		m.Log.Warnf("实例 %d 的 KernelSU 启动文件已失效，改用原版 ramdisk：%v", i, err)
+		return nil
+	}
+	return []string{"-ramdisk", path}
 }
 
 func (m *Manager) kernelSUDir() string {
 	return filepath.Join(m.Root.RuntimeSDK(), root.KernelSUDir)
 }
 
-func (m *Manager) stockRamdiskPath() string {
-	return filepath.Join(m.Root.RuntimeSDK(), root.SystemImageDir, "ramdisk.img")
+func (m *Manager) kernelSUImageDir(in *avd.Instance) string {
+	sysdir := filepath.Clean(in.Config.Value("image.sysdir.1"))
+	if filepath.IsAbs(sysdir) {
+		return sysdir
+	}
+	return filepath.Join(m.Root.RuntimeSDK(), sysdir)
 }
 
 func kernelSURecord(meta *jsonord.Obj) bool {
@@ -175,9 +189,24 @@ func (m *Manager) setKernelSUWanted(i int, on bool) error {
 	})
 }
 
-func (m *Manager) kernelSUReady() error {
-	wantKernel := components.ExpectedKernelVersion(m.Root)
-	if err := ksuFilesReady(m.kernelSUDir(), wantKernel); err != nil {
+func kernelSUOwnsData(meta *jsonord.Obj) bool {
+	if meta == nil {
+		return false
+	}
+	b, ok := meta.Get(kernelSUOwnedKey).BoolVal()
+	return ok && b
+}
+
+func (m *Manager) markKernelSUData(i int, owned bool) error {
+	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		meta.Set(kernelSUOwnedKey, jsonord.NewBool(owned))
+		return nil
+	})
+}
+
+func (m *Manager) kernelSUReady(in *avd.Instance) error {
+	kernel := filepath.Join(m.kernelSUImageDir(in), "kernel-ranchu")
+	if err := ksuFilesReady(m.kernelSUDir(), kernel); err != nil {
 		e := errs.Newf(errs.NotReady, "这个根目录还没有齐全的 KernelSU 组件文件（%s）：%v", m.kernelSUDir(), err).
 			WithAdvice("先在管理器的「补全组件」里导入 KernelSU 组件文件，或运行 modavd components import-ksu <文件或文件夹>")
 		return errs.WithDetail(e, errs.Reason, KernelSUReasonFiles)
@@ -212,12 +241,12 @@ func (m *Manager) kernelSUCheck(i int, action string) (*avd.Instance, error) {
 			errs.Reason, KernelSUReasonUnsupported)
 	}
 	if action == "install" {
-		if err := m.kernelSUReady(); err != nil {
+		if err := m.kernelSUReady(in); err != nil {
 			return nil, err
 		}
 	}
 	if action == "module-install" || action == "module-remove" {
-		if !kernelSURecord(m.Root.InstanceMeta(i)) && !regularFile(kernelSURamdiskPath(m.Root, i)) {
+		if !kernelSURecord(m.Root.InstanceMeta(i)) || m.checkKernelSUProof(in, kernelSURamdiskPath(m.Root, i)) != nil {
 			e := errs.Newf(errs.NotReady, "实例 %d 还没有启用 KernelSU", i).
 				WithAdvice(fmt.Sprintf("先运行 modavd ksu %d install 启用 KernelSU，再导入模块", i))
 			return nil, errs.WithDetail(e, errs.Reason, KernelSUReasonNotInstalled)
@@ -231,7 +260,8 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 	if action != "install" && action != "uninstall" && action != "status" {
 		return nil, errs.Newf(errs.Usage, "只能是 install、uninstall 或 status，收到「%s」", action)
 	}
-	if _, err := m.kernelSUCheck(i, action); err != nil {
+	in, err := m.kernelSUCheck(i, action)
+	if err != nil {
 		return nil, err
 	}
 	lock, err := m.playStoreLock(i)
@@ -260,8 +290,21 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 	if action == "status" {
 		if !wasRunning {
 			if res.RamdiskPatched || kernelSURecord(m.Root.InstanceMeta(i)) {
-				res.State = "installed"
-				res.Installed = true
+				if kernelSURecord(m.Root.InstanceMeta(i)) && m.checkKernelSUProof(in, ramdisk) == nil {
+					res.State, res.Installed = "installed", true
+				} else {
+					res.State = "partial"
+				}
+			} else if kernelSUOwnsData(m.Root.InstanceMeta(i)) {
+				res.State = "partial"
+			} else {
+				res.State = "absent"
+			}
+			return res, nil
+		}
+		if !kernelSURecord(m.Root.InstanceMeta(i)) || m.checkKernelSUProof(in, ramdisk) != nil {
+			if res.RamdiskPatched || kernelSUOwnsData(m.Root.InstanceMeta(i)) || kernelSURecord(m.Root.InstanceMeta(i)) {
+				res.State = "partial"
 			} else {
 				res.State = "absent"
 			}
@@ -269,7 +312,7 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 		}
 		ver, mods, serr := ksuGuestStatus(m, ctx, i)
 		if serr != nil {
-			if res.RamdiskPatched {
+			if res.RamdiskPatched || kernelSUOwnsData(m.Root.InstanceMeta(i)) {
 				res.State = "partial"
 			} else {
 				res.State = "absent"
@@ -284,154 +327,204 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 		return res, nil
 	}
 
-	warn := func(format string, args ...any) {
-		msg := fmt.Sprintf(format, args...)
-		m.Log.Warnf("%s", msg)
-		res.Warnings = append(res.Warnings, msg)
-	}
-	ours := false
-	boot := func(win bool) error {
-		sr, err := ksuStart(m, ctx, i, StartOptions{Window: win, bridgeLocked: true})
-		ours = errs.CodeOf(err) != errs.Busy
-		if err != nil {
-			return err
+	boot := func(bootCtx context.Context, win bool, override string) error {
+		// Trial boots use a private ramdisk through the whole boot. Defer a pending
+		// bridge installation and its own restart to a stock or normal boot.
+		sr, err := ksuStart(m, bootCtx, i, StartOptions{Window: win, bridgeLocked: true, NoBridge: override != "", kernelSURamdisk: override})
+		if err == nil {
+			res.Warnings = append(res.Warnings, sr.Warnings...)
 		}
-		res.Warnings = append(res.Warnings, sr.Warnings...)
-		return nil
+		return err
 	}
-	stop := func() error {
-		w, err := ksuStop(m, ctx, i)
+	stop := func(stopCtx context.Context) error {
+		w, err := ksuStop(m, stopCtx, i)
 		res.Warnings = append(res.Warnings, w...)
 		return err
 	}
-	fail := func(err error) (*KernelSUResult, error) {
-		if wasRunning || !ours {
-			return res, err
-		}
-		w, serr := ksuStop(m, context.WithoutCancel(ctx), i)
-		res.Warnings = append(res.Warnings, w...)
-		if serr != nil {
-			warn("实例 %d 原来是关着的，没做成后也没能关机：%s", i, errs.As(serr).Error())
-			return res, err
-		}
-		res.Stopped = true
-		return res, err
-	}
 
-	switch action {
-	case "install":
-		// Backup existing patched ramdisk (if any) for rollback.
-		hadPrev := regularFile(ramdisk)
-		backup := ramdisk + ".bak"
-		if hadPrev {
-			_ = copyFileBytes(ramdisk, backup)
-			defer os.Remove(backup)
+	if action == "install" {
+		if err := m.kernelSUReady(in); err != nil {
+			return res, err
 		}
-		rollbackRamdisk := func() {
-			if hadPrev {
-				_ = os.Rename(backup, ramdisk)
-			} else {
-				_ = os.Remove(ramdisk)
+		staging, err := os.MkdirTemp(in.Dir, ".modavd-kernelsu-")
+		if err != nil {
+			return res, err
+		}
+		defer os.RemoveAll(staging)
+		for folder, names := range map[string][]string{
+			m.kernelSUImageDir(in): {"ramdisk.img", "kernel-ranchu"},
+			m.kernelSUDir():        {"ksuinit", "kernelsu.ko", "ksud", "KernelSU.apk", "meta-overlayfs.zip", "source.properties"},
+		} {
+			for _, name := range names {
+				if err := copyFileBytes(filepath.Join(folder, name), filepath.Join(staging, name)); err != nil {
+					return res, fmt.Errorf("snapshot %s: %w", name, err)
+				}
 			}
 		}
-
-		// Patch stock ramdisk.img with ksuinit + kernelsu.ko.
-		ksuDir := m.kernelSUDir()
-		if err := ksuPatchRamdisk(
-			m.stockRamdiskPath(),
-			filepath.Join(ksuDir, "ksuinit"),
-			filepath.Join(ksuDir, "kernelsu.ko"),
-			ramdisk,
-		); err != nil {
-			rollbackRamdisk()
-			return nil, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 生成 KernelSU ramdisk 失败：%v", i, err))
+		if err := ksuFilesReady(staging, filepath.Join(staging, "kernel-ranchu")); err != nil {
+			return res, err
 		}
-		res.RamdiskPatched = true
-
-		// Stop if currently running so boot 1 loads the patched ramdisk.
+		candidate := filepath.Join(staging, kernelSURamdiskName)
+		if err := ksuPatchRamdisk(
+			filepath.Join(staging, "ramdisk.img"),
+			filepath.Join(staging, "ksuinit"), filepath.Join(staging, "kernelsu.ko"), candidate,
+		); err != nil {
+			return res, errs.Wrap(errs.Internal, err, fmt.Sprintf("实例 %d 生成 KernelSU ramdisk 失败：%v", i, err))
+		}
+		proof, err := kernelSUProofFor(staging, staging, candidate)
+		if err != nil {
+			return res, err
+		}
+		if current, err := m.makeKernelSUProof(in, candidate); err != nil || current != proof {
+			return res, errs.New(errs.NotReady, "KernelSU 启动文件或构建输入在安装过程中发生变化")
+		}
+		restore := func(startErr error, candidateRunning bool) (*KernelSUResult, error) {
+			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultBootTimeout)
+			defer cancel()
+			if candidateRunning {
+				if cleanupErr := stop(cleanCtx); cleanupErr != nil {
+					return res, ksuRecoveryError(startErr, cleanupErr)
+				}
+			}
+			if wasRunning {
+				if cleanupErr := boot(cleanCtx, windowed, ""); cleanupErr != nil {
+					return res, ksuRecoveryError(startErr, cleanupErr)
+				}
+			} else {
+				res.Stopped = true
+			}
+			return res, startErr
+		}
+		if !kernelSUOwnsData(m.Root.InstanceMeta(i)) {
+			if !wasRunning {
+				if err := boot(ctx, false, ""); err != nil {
+					if errs.CodeOf(err) == errs.Busy {
+						return res, err
+					}
+					return restore(err, true)
+				}
+			}
+			if err := ksuGuestDataCheck(m, ctx, i); err != nil {
+				if wasRunning {
+					return res, err
+				}
+				return restore(err, true)
+			}
+			if !wasRunning {
+				if err := stop(ctx); err != nil {
+					return restore(err, true)
+				}
+			}
+		}
 		if wasRunning {
-			if err := stop(); err != nil {
-				rollbackRamdisk()
-				return nil, err
+			if err := stop(ctx); err != nil {
+				return res, err
 			}
 			res.Restarted = true
 		}
-
-		// Cold boot 1 (headless prep): verify LKM loaded, install ksud + Manager APK + meta-overlayfs.
-		if err := boot(false); err != nil {
-			rollbackRamdisk()
-			return fail(err)
+		if err := boot(ctx, false, candidate); err != nil {
+			if errs.CodeOf(err) == errs.Busy {
+				return res, err
+			}
+			return restore(err, true)
 		}
-		if err := ksuGuestInstall(m, ctx, i); err != nil {
-			rollbackRamdisk()
-			return fail(err)
+		if err := m.markKernelSUData(i, true); err != nil {
+			return restore(err, true)
 		}
-
-		// Cold reboot (boot 2): activate meta-overlayfs so subsequent module installs work immediately.
-		if err := stop(); err != nil {
-			return fail(err)
+		if err := ksuGuestInstall(m, ctx, i, staging); err != nil {
+			return restore(err, true)
+		}
+		if err := stop(ctx); err != nil {
+			return restore(err, true)
 		}
 		res.Restarted = true
-		if err := boot(windowed); err != nil {
-			return fail(err)
+		if err := boot(ctx, windowed, candidate); err != nil {
+			if errs.CodeOf(err) == errs.Busy {
+				return res, err
+			}
+			return restore(err, true)
 		}
 		ver, mods, err := ksuGuestStatus(m, ctx, i)
 		if err != nil {
-			return fail(err)
+			return restore(err, true)
 		}
-		if err := m.setKernelSUWanted(i, true); err != nil {
-			return fail(err)
-		}
-		res.State = "installed"
-		res.Installed = true
-		res.Version = ver
-		res.Modules = mods
 		if !wasRunning {
-			if err := stop(); err != nil {
-				return res, err
+			if err := stop(ctx); err != nil {
+				return restore(err, true)
 			}
 			res.Stopped = true
 		}
-		return res, nil
-
-	case "uninstall":
-		if purge {
-			if !wasRunning {
-				if err := boot(false); err != nil {
-					return fail(err)
-				}
+		current, err := m.makeKernelSUProof(in, candidate)
+		if err != nil || current != proof {
+			if err == nil {
+				err = errs.New(errs.NotReady, "KernelSU 启动文件或构建输入在安装过程中发生变化")
 			}
-			if err := ksuGuestPurge(m, ctx, i); err != nil {
-				warn("清理实例 %d 内部 KernelSU 数据时出错：%s", i, errs.As(err).Message)
-			}
+			return restore(err, wasRunning)
 		}
-		if wasRunning || (purge && ours) {
-			if err := stop(); err != nil {
-				return fail(err)
-			}
-			if wasRunning {
-				res.Restarted = true
-			}
+		if err := m.commitKernelSURamdisk(i, candidate, ramdisk, proof); err != nil {
+			return restore(err, wasRunning)
 		}
-		if err := os.Remove(ramdisk); err != nil && !os.IsNotExist(err) {
-			return fail(errs.Wrap(errs.Internal, err, fmt.Sprintf("删不掉实例 %d 的 KernelSU ramdisk：%v", i, err)))
-		}
-		res.RamdiskPatched = false
-		if err := m.setKernelSUWanted(i, false); err != nil {
-			return fail(err)
-		}
-		if wasRunning {
-			if err := boot(windowed); err != nil {
-				return res, err
-			}
-		} else if purge && ours {
-			res.Stopped = true
-		}
-		res.State = "absent"
-		res.Installed = false
+		res.RamdiskPatched = true
+		res.State, res.Installed, res.Version, res.Modules = "installed", true, ver, mods
 		return res, nil
 	}
+
+	owned := kernelSUOwnsData(m.Root.InstanceMeta(i))
+	if purge && !owned {
+		return res, errs.New(errs.NotReady, "没有这台实例的 KernelSU 数据归属记录，不能清理客体数据")
+	}
+	if !res.RamdiskPatched && !kernelSURecord(m.Root.InstanceMeta(i)) && !purge {
+		res.State = "absent"
+		return res, nil
+	}
+	if wasRunning {
+		if err := stop(ctx); err != nil {
+			return res, err
+		}
+	}
+	// Clear activation first so every subsequent boot uses the stock ramdisk.
+	if err := m.setKernelSUWanted(i, false); err != nil {
+		return res, err
+	}
+	for _, path := range []string{ramdisk, ramdisk + ".json"} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return res, errs.Wrap(errs.Internal, err, fmt.Sprintf("删不掉实例 %d 的 KernelSU 启动文件：%v", i, err))
+		}
+	}
+	res.RamdiskPatched = false
+	res.State = "absent"
+	if wasRunning || purge {
+		if err := boot(ctx, windowed, ""); err != nil {
+			return res, err
+		}
+		res.Restarted = wasRunning
+	}
+	if purge {
+		purgeErr := ksuGuestPurge(m, ctx, i)
+		if purgeErr == nil {
+			purgeErr = m.markKernelSUData(i, false)
+		}
+		if !wasRunning {
+			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultBootTimeout)
+			defer cancel()
+			stopErr := stop(cleanCtx)
+			res.Stopped = stopErr == nil
+			if stopErr != nil {
+				purgeErr = ksuRecoveryError(purgeErr, stopErr)
+			}
+		}
+		if purgeErr != nil {
+			return res, purgeErr
+		}
+	}
 	return res, nil
+}
+
+func ksuRecoveryError(original, recovery error) error {
+	if original == nil {
+		return recovery
+	}
+	return errs.WithDetail(original, "kernelsu_recovery_error", recovery.Error())
 }
 
 // KernelSUModules lists installed KernelSU modules on a running instance.
@@ -464,9 +557,6 @@ func (m *Manager) KernelSUInstallModules(ctx context.Context, i int, zipPaths []
 	if len(zipPaths) == 0 {
 		return nil, errs.New(errs.Usage, "请至少给出一个 KernelSU 模块压缩包（.zip）")
 	}
-	if _, err := m.kernelSUCheck(i, "module-install"); err != nil {
-		return nil, err
-	}
 	metas := make([]kernelsu.ModuleArchiveMeta, 0, len(zipPaths))
 	for _, zp := range zipPaths {
 		fi, err := os.Stat(zp)
@@ -491,10 +581,13 @@ func (m *Manager) KernelSUInstallModules(ctx context.Context, i int, zipPaths []
 		return nil, err
 	}
 	defer lock.Unlock()
+	if _, err := m.kernelSUCheck(i, "module-install"); err != nil {
+		return nil, err
+	}
 
 	res := &KernelSUModuleInstallResult{
 		Index:     i,
-		Installed: metas,
+		Installed: []kernelsu.ModuleArchiveMeta{},
 		Modules:   []KernelSUModule{},
 		Warnings:  []string{},
 	}
@@ -540,16 +633,17 @@ func (m *Manager) KernelSUInstallModules(ctx context.Context, i int, zipPaths []
 	}
 	for _, meta := range metas {
 		if err := ksuGuestModInst(m, ctx, i, meta.Path); err != nil {
-			return fail(err)
+			return fail(kernelSUModuleInstallError(res.Installed, err))
 		}
+		res.Installed = append(res.Installed, meta)
 	}
 	if restart {
 		if err := stop(); err != nil {
-			return fail(err)
+			return fail(kernelSUModuleInstallError(res.Installed, err))
 		}
 		res.Restarted = true
 		if err := boot(windowed); err != nil {
-			return fail(err)
+			return fail(kernelSUModuleInstallError(res.Installed, err))
 		}
 	}
 	if _, mods, err := ksuGuestStatus(m, ctx, i); err == nil {
@@ -557,27 +651,41 @@ func (m *Manager) KernelSUInstallModules(ctx context.Context, i int, zipPaths []
 	}
 	if !wasRunning {
 		if err := stop(); err != nil {
-			return res, err
+			return res, kernelSUModuleInstallError(res.Installed, err)
 		}
 		res.Stopped = true
 	}
 	return res, nil
 }
 
+func kernelSUModuleInstallError(installed []kernelsu.ModuleArchiveMeta, err error) error {
+	if len(installed) == 0 {
+		return err
+	}
+	ids := make([]string, 0, len(installed))
+	for _, mod := range installed {
+		ids = append(ids, mod.ID)
+	}
+	encoded, _ := json.Marshal(ids)
+	return errs.WithDetail(errs.Wrap(errs.CodeOf(err), err,
+		fmt.Sprintf("批量导入未完成，已写入的模块可能在下次启动生效（%s）：%s", strings.Join(ids, "、"), errs.As(err).Message)),
+		"kernelsu_written_modules", string(encoded))
+}
+
 // KernelSURemoveModule uninstalls one KernelSU module by its module ID.
 func (m *Manager) KernelSURemoveModule(ctx context.Context, i int, id string, restart bool) (*KernelSUModuleRemoveResult, error) {
 	id = strings.TrimSpace(id)
-	if !validKernelSUModuleID.MatchString(id) {
-		return nil, errs.Newf(errs.InvalidArgument, "模块 ID「%s」不合法（只能包含字母、数字、点、下划线和连字符）", id)
-	}
-	if _, err := m.kernelSUCheck(i, "module-remove"); err != nil {
-		return nil, err
+	if !kernelsu.ModuleID.MatchString(id) {
+		return nil, errs.Newf(errs.InvalidArgument, "模块 ID「%s」不合法（须以字母开头，且至少两个字符）", id)
 	}
 	lock, err := m.playStoreLock(i)
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
+	if _, err := m.kernelSUCheck(i, "module-remove"); err != nil {
+		return nil, err
+	}
 
 	res := &KernelSUModuleRemoveResult{
 		Index:    i,
@@ -651,7 +759,22 @@ func (m *Manager) KernelSURemoveModule(ctx context.Context, i int, id string, re
 
 // ---- Guest operations over private ADB -----------------------------------------------------------------------------
 
-func (m *Manager) runKernelSUGuestInstall(ctx context.Context, i int) error {
+func (m *Manager) runKernelSUGuestDataCheck(ctx context.Context, i int) error {
+	// Check the stock guest: the KernelSU trial boot itself can create data.
+	command := "su 0 sh -c 'if [ -e /data/adb/ksu ] || [ -L /data/adb/ksu ] || [ -e /data/adb/ksud ] || [ -L /data/adb/ksud ]; then echo existing; else pm list packages " + kernelSUAppPackage + "; fi'"
+	res := m.shell(ctx, i, command, kernelSUCmdTimeout)
+	if res.Code != 0 {
+		return errs.Newf(errs.NotReady, "无法核对实例 %d 的 KernelSU 客体数据：%s", i, tail(res.Out, 200))
+	}
+	for _, line := range strings.Split(res.Out, "\n") {
+		if line = strings.TrimSpace(line); line == "existing" || line == "package:"+kernelSUAppPackage {
+			return errs.Newf(errs.NotReady, "实例 %d 已有未受管理的 KernelSU 数据或应用", i)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) runKernelSUGuestInstall(ctx context.Context, i int, ksuDir string) error {
 	serial := m.Root.Ports().Serial(i)
 	sh := func(cmd string, timeout time.Duration) adb.Result { return m.shell(ctx, i, cmd, timeout) }
 	if res := sh("su 0 rm -rf "+kernelSUGuestTmpDir+" && mkdir -p "+kernelSUGuestTmpDir, 0); res.Code != 0 {
@@ -659,7 +782,6 @@ func (m *Manager) runKernelSUGuestInstall(ctx context.Context, i int) error {
 	}
 	defer sh("su 0 rm -rf "+kernelSUGuestTmpDir, 0)
 
-	ksuDir := m.kernelSUDir()
 	for _, name := range []string{"ksud", "KernelSU.apk", "meta-overlayfs.zip"} {
 		local := filepath.Join(ksuDir, name)
 		res := m.ADB.Run(ctx, adb.RunOptions{Serial: serial, Timeout: kernelSUPushTimeout, Reregister: true},
@@ -675,9 +797,8 @@ func (m *Manager) runKernelSUGuestInstall(ctx context.Context, i int) error {
 		return errs.Newf(errs.LaunchFailed, "实例 %d 初始化 ksud 失败：%s", i, tail(res.Out, 300))
 	}
 
-	// Verify KernelSU kernel module actually loaded (ksud module list / -V).
-	if res := sh("su 0 /data/adb/ksud -V", kernelSUCmdTimeout); res.Code != 0 || strings.TrimSpace(res.Out) == "" {
-		return errs.Newf(errs.LaunchFailed, "实例 %d 的 KernelSU 内核模块未加载：%s", i, tail(res.Out, 300))
+	if _, err := m.runKernelSUKernelProbe(ctx, i); err != nil {
+		return err
 	}
 
 	// Install KernelSU Manager APK.
@@ -696,11 +817,10 @@ func (m *Manager) runKernelSUGuestInstall(ctx context.Context, i int) error {
 
 func (m *Manager) runKernelSUGuestStatus(ctx context.Context, i int) (string, []KernelSUModule, error) {
 	sh := func(cmd string, timeout time.Duration) adb.Result { return m.shell(ctx, i, cmd, timeout) }
-	vRes := sh("su 0 /data/adb/ksud -V", kernelSUCmdTimeout)
-	if vRes.Code != 0 || strings.TrimSpace(vRes.Out) == "" {
-		return "", nil, errs.Newf(errs.NotReady, "实例 %d 未检测到运行中的 KernelSU：%s", i, tail(vRes.Out, 200))
+	version, err := m.runKernelSUKernelProbe(ctx, i)
+	if err != nil {
+		return "", nil, err
 	}
-	version := strings.TrimSpace(vRes.Out)
 
 	lRes := sh("su 0 /data/adb/ksud module list", kernelSUCmdTimeout)
 	if lRes.Code != 0 {
@@ -713,12 +833,47 @@ func (m *Manager) runKernelSUGuestStatus(ctx context.Context, i int) (string, []
 	return version, mods, nil
 }
 
+func kernelSUProbeVersion(out string) (string, bool) {
+	var version, uapi, lkm string
+	for _, line := range strings.Split(out, "\n") {
+		field, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok {
+			continue
+		}
+		switch field {
+		case "version":
+			version = strings.TrimSpace(value)
+		case "uapi_version":
+			uapi = strings.TrimSpace(value)
+		case "lkm":
+			lkm = strings.TrimSpace(value)
+		}
+	}
+	return version, version == kernelsu.KernelVersionCode && uapi == kernelsu.KernelUAPIVersion && lkm == "true"
+}
+
+func (m *Manager) runKernelSUKernelProbe(ctx context.Context, i int) (string, error) {
+	res := m.shell(ctx, i, "su 0 /data/adb/ksud debug info", kernelSUCmdTimeout)
+	ver, ok := kernelSUProbeVersion(res.Out)
+	if res.Code != 0 || !ok {
+		return "", errs.Newf(errs.NotReady, "实例 %d 未检测到兼容的 KernelSU 内核模块：%s", i, tail(res.Out, 300))
+	}
+	return ver, nil
+}
+
 func (m *Manager) runKernelSUGuestPurge(ctx context.Context, i int) error {
 	sh := func(cmd string, timeout time.Duration) adb.Result { return m.shell(ctx, i, cmd, timeout) }
-	_ = sh("su 0 pm uninstall "+kernelSUAppPackage, kernelSUCmdTimeout)
-	res := sh("su 0 rm -rf /data/adb/ksu /data/adb/modules /data/adb/modules_update /data/adb/ksud && su 0 sync", kernelSUCmdTimeout)
+	// These are KernelSU-specific paths. Other root managers also use modules and modules_update.
+	apk := sh("su 0 pm uninstall "+kernelSUAppPackage, kernelSUCmdTimeout)
+	res := sh("su 0 rm -rf /data/adb/ksu /data/adb/ksud && su 0 sync", kernelSUCmdTimeout)
 	if res.Code != 0 {
-		return errs.Newf(errs.LaunchFailed, "清理 /data/adb 失败：%s", tail(res.Out, 200))
+		return errs.Newf(errs.LaunchFailed, "清理 KernelSU 客体数据失败：%s", tail(res.Out, 200))
+	}
+	if apk.Code != 0 {
+		left := sh("su 0 pm path "+kernelSUAppPackage, kernelSUCmdTimeout)
+		if left.Code == 0 || strings.Contains(left.Out, "package:") {
+			return errs.Newf(errs.LaunchFailed, "卸载 KernelSU Manager 失败：%s", tail(apk.Out, 200))
+		}
 	}
 	return nil
 }

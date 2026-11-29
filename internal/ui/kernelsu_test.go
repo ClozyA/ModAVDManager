@@ -105,6 +105,10 @@ func (b fakeBackend) KernelSURemoveModule(ctx context.Context, i int, id string,
 	}, nil
 }
 
+func (f *fakeDiag) FetchKernelSU(ctx context.Context, progress func(DiagProgress)) (*components.KernelSUImportResult, error) {
+	return f.ImportKernelSU(ctx, nil, progress)
+}
+
 func (f *fakeDiag) ImportKernelSU(ctx context.Context, files []components.ImportFile, progress func(DiagProgress)) (*components.KernelSUImportResult, error) {
 	ksuFake.mu.Lock()
 	ksuFake.calls = append(ksuFake.calls, "import-ksu "+strconv.Itoa(len(files)))

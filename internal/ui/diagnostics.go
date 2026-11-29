@@ -97,5 +97,6 @@ type diagBackend interface {
 	// ImportPlayStore is components.ImportPlayStore on the root (the files the page uploaded).
 	ImportPlayStore(context.Context, []components.ImportFile, func(DiagProgress)) (*components.PlayStoreImportResult, error)
 	// ImportKernelSU is components.ImportKernelSU on the root (the files the page uploaded).
+	FetchKernelSU(context.Context, func(DiagProgress)) (*components.KernelSUImportResult, error)
 	ImportKernelSU(context.Context, []components.ImportFile, func(DiagProgress)) (*components.KernelSUImportResult, error)
 }

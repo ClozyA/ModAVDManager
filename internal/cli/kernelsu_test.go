@@ -116,7 +116,7 @@ func TestKernelSUCommands(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"ksu", "2", "install", "--json"},
-		{"ksu", "2", "uninstall", "--purge", "--json"},
+		{"ksu", "2", "uninstall", "--purge", "--yes", "--json"},
 		{"ksu", "2", "status"},
 		{"ksu", "2", "modules"},
 		{"ksu", "2", "module", "install", "a.zip", "b.zip", "--no-reboot"},

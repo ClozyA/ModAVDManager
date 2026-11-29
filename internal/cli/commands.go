@@ -127,6 +127,7 @@ var (
 		"开机并做完开机后的设置以后，打开这个应用并等它到前台（最多 30 秒）；实例已经在运行就直接打开"}
 	optAcceptLicense = flagSpec{"accept-license", kindBool, "",
 		"不询问，直接视为同意《Android 软件开发套件许可协议》（自动化用；协议全文照样取回并打印，取不到照样退出）；--json 时必须给"}
+	optFetchKSU      = flagSpec{"kernelsu", kindBool, "", "从正式发布下载并校验 KernelSU 组件"}
 	optKeepDownloads = flagSpec{"keep-downloads", kindBool, "", "装好后保留 downloads 里的 zip（默认装好即删，省 1.5 GB）"}
 	optFetchStore    = flagSpec{"play-store", kindBool, "",
 		playStoreFetchHelp()}
@@ -147,7 +148,7 @@ var (
 )
 
 // fetchFlags are the options only components fetch takes.
-var fetchFlags = []flagSpec{optAcceptLicense, optKeepDownloads, optFetchStore, optMirror, optMirrorURL, optConnectTO,
+var fetchFlags = []flagSpec{optAcceptLicense, optKeepDownloads, optFetchStore, optFetchKSU, optMirror, optMirrorURL, optConnectTO,
 	optStallTO, optManifestTO, optTestFreeSpace}
 
 var commands []*command
@@ -326,10 +327,10 @@ func init() {
 			run: runCollectInfo, human: humanCollectInfo,
 		},
 		{
-			name: "components", args: "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>…",
+			name: "components", args: "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--kernelsu] [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>… [--lkm-sha256 SHA256]",
 			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
 			details:  componentDetails,
-			flags:    fetchFlags,
+			flags:    append(slices.Clone(fetchFlags), flagSpec{name: "lkm-sha256", kind: kindString, arg: "SHA256", help: "显式信任自编 KernelSU 模块的 SHA-256"}),
 			posNames: []string{"status、source、fetch、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
@@ -368,14 +369,15 @@ func init() {
 			run:   runPlayStore, human: humanPlayStore, exit: exitPlayStore,
 		},
 		{
-			name: "ksu", args: "<i> install|uninstall [--purge]|status|modules|module install <zip>… [--no-reboot]|module remove <id> [--no-reboot]",
+			name: "ksu", args: "<i> install|uninstall [--purge --yes]|status|modules|module install <zip>… [--no-reboot]|module remove <id> [--no-reboot]",
 			summary: "装、卸、查看 KernelSU，一键导入或移除模块（如 ReZygisk、LSPosed）",
 			details: "KernelSU 的五个文件（kernelsu.ko、ksuinit、ksud、KernelSU.apk、meta-overlayfs.zip）要先用 components import-ksu 导入到根目录的 sdk\\kernelsu。" +
 				"install 会为该实例单独生成带 ksuinit 和 kernelsu.ko 的 ramdisk（不改全局系统镜像），冷启动装入 ksud、KernelSU Manager 和 meta-overlayfs，再冷启动一次使其生效。" +
-				"uninstall 移除实例的 KernelSU ramdisk 恢复原版启动（加 --purge 会同时清理 /data/adb 和管理器应用）。" +
+				"uninstall 移除实例的 KernelSU ramdisk 恢复原版启动（加 --purge --yes 清理受管理的 KernelSU 数据和管理器应用）。" +
 				"module install 支持一次导入多个 .zip 模块（如 ReZygisk 与 Vector/LSPosed），自动按依赖顺序刷入并冷启动一次生效；加 --no-reboot 可暂不重启。",
 			flags: []flagSpec{
-				{name: "purge", kind: kindBool, help: "uninstall 时同时清理实例内 /data/adb 和 KernelSU Manager"},
+				{name: "yes", kind: kindBool, help: "确认清理 KernelSU 客体数据"},
+				{name: "purge", kind: kindBool, help: "uninstall 时同时清理受管理的 KernelSU 数据和 KernelSU Manager"},
 				{name: "no-reboot", kind: kindBool, help: "module install / remove 后暂不冷启动实例"},
 			},
 			posNames: []string{"实例编号", "install、uninstall、status、modules 或 module"}, minPos: 2, maxPos: -1,
@@ -1359,6 +1361,9 @@ func runComponents(c *cmdCtx) (any, error) {
 	if action != "fetch" && action != "status" && action != "source" && action != "import-playstore" && action != "import-ksu" {
 		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
 	}
+	if action != "import-ksu" && c.inv.isSet("lkm-sha256") {
+		return nil, errs.New(errs.Usage, "--lkm-sha256 只用于 components import-ksu")
+	}
 	if action == "import-playstore" {
 		return runImportPlayStore(c)
 	}
@@ -1413,6 +1418,18 @@ func runComponents(c *cmdCtx) (any, error) {
 		}
 		return &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
 			PlayStore: components.PlayStoreState(r), KernelSU: components.KernelSUState(r)}, nil
+	}
+	if c.inv.boolOpt("kernelsu") {
+		for _, option := range fetchFlags {
+			if option.name != "kernelsu" && c.inv.isSet(option.name) {
+				return nil, errs.New(errs.Usage, "--kernelsu 单独下载，不能与其他 fetch 选项一起使用")
+			}
+		}
+		r, err := c.deps.resolveRoot(c.inv.root)
+		if err != nil {
+			return nil, err
+		}
+		return components.FetchKernelSU(c.ctx, r, components.Options{Log: c.log})
 	}
 	var (
 		r   *root.Root

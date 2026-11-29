@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"modavd/internal/testutil"
 )
 
 func TestPatchRamdiskPreservesDualStream(t *testing.T) {
@@ -74,25 +76,23 @@ func TestParseBzImageRelease(t *testing.T) {
 }
 
 func TestValidateLKM(t *testing.T) {
-	makeELF := func(vermagic string) []byte {
-		b := make([]byte, 128)
-		copy(b[0:4], []byte{0x7f, 'E', 'L', 'F'})
-		b[4] = 2                                    // 64-bit
-		b[5] = 1                                    // little-endian
-		binary.LittleEndian.PutUint16(b[16:18], 1)  // ET_REL
-		binary.LittleEndian.PutUint16(b[18:20], 62) // EM_X86_64
-		b = append(b, []byte("name=kernelsu\x00vermagic="+vermagic+"\x00")...)
-		return b
-	}
-
-	if vm, err := ValidateLKM(makeELF("6.1.23 SMP preempt mod_unload modversions"), "6.1.23"); err != nil {
-		t.Fatalf("expected valid 6.1.23 LKM, got err=%v vm=%q", err, vm)
-	}
-	if _, err := ValidateLKM(makeELF("6.1.166 SMP preempt mod_unload modversions"), "6.1.23"); err == nil {
-		t.Fatalf("expected mismatch error for 6.1.166 LKM on 6.1.23 kernel")
-	}
-	if _, err := ValidateLKM([]byte("not an elf"), "6.1.23"); err == nil {
-		t.Fatalf("expected error for non-ELF data")
+	release := WindowsX64API34Profile.KernelRelease
+	for _, tc := range []struct {
+		name   string
+		module []byte
+		valid  bool
+	}{
+		{"locked", testutil.KernelSUTestModule("kernelsu", release+" SMP", false), true},
+		{"different build", testutil.KernelSUTestModule("kernelsu", "6.1.23-different SMP", false), false},
+		{"unloadable", testutil.KernelSUTestModule("kernelsu", release+" SMP", true), false},
+		{"name outside modinfo", append(testutil.KernelSUTestModule("other", release+" SMP", false), []byte("name=kernelsu\x00")...), false},
+		{"not ELF", []byte("not an elf"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := ValidateLKM(tc.module, release); (err == nil) != tc.valid {
+				t.Fatalf("ValidateLKM: %q, %v", got, err)
+			}
+		})
 	}
 }
 

@@ -3,7 +3,6 @@ package components
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/download"
 	"modavd/internal/errs"
 	"modavd/internal/kernelsu"
 	"modavd/internal/root"
@@ -18,15 +18,7 @@ import (
 )
 
 func makeSyntheticLKM(vermagic string) []byte {
-	buf := make([]byte, 256)
-	copy(buf[0:4], []byte{0x7f, 'E', 'L', 'F'})
-	buf[4] = 2                                    // ELF64
-	buf[5] = 1                                    // little-endian
-	binary.LittleEndian.PutUint16(buf[16:18], 1)  // ET_REL
-	binary.LittleEndian.PutUint16(buf[18:20], 62) // EM_X86_64
-	modinfo := "name=kernelsu\x00vermagic=" + vermagic + "\x00"
-	copy(buf[64:], modinfo)
-	return buf
+	return testutil.KernelSUTestModule("kernelsu", vermagic, false)
 }
 
 func ksuTestHash(s string) string {
@@ -37,7 +29,7 @@ func ksuTestHash(s string) string {
 func withKernelSUTestProfile(t *testing.T) (kernelsu.Profile, map[string][]byte) {
 	t.Helper()
 	filesData := map[string][]byte{
-		"kernelsu.ko":        makeSyntheticLKM("6.1.23-android14-4-ab9964412 SMP preempt mod_unload modversions"),
+		"kernelsu.ko":        makeSyntheticLKM("6.1.23-android14-4-00257-g7e35917775b8-ab9964412 SMP preempt mod_unload modversions"),
 		"ksuinit":            []byte("ksuinit-binary-payload-v331"),
 		"ksud":               []byte("ksud-binary-payload-v331-longer"),
 		"KernelSU.apk":       []byte("kernelsu-manager-apk-payload-v331-even-longer"),
@@ -48,7 +40,7 @@ func withKernelSUTestProfile(t *testing.T) (kernelsu.Profile, map[string][]byte)
 		KernelRelease: "6.1.23-android14-4-00257-g7e35917775b8-ab9964412",
 		KernelVersion: "6.1.23",
 		Files: []kernelsu.File{
-			{Name: "kernelsu.ko", Aliases: []string{"kernelsu.ko", "a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"}, IsLKM: true},
+			{Name: "kernelsu.ko", Aliases: []string{"kernelsu.ko", "a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"}, IsLKM: true, Size: int64(len(filesData["kernelsu.ko"])), SHA256: ksuTestHash(string(filesData["kernelsu.ko"]))},
 			{Name: "ksuinit", Aliases: []string{"ksuinit", "ksuinit-x86_64"}, Size: int64(len(filesData["ksuinit"])), SHA256: ksuTestHash(string(filesData["ksuinit"]))},
 			{Name: "ksud", Aliases: []string{"ksud", "ksud-x86_64-linux-android"}, Size: int64(len(filesData["ksud"])), SHA256: ksuTestHash(string(filesData["ksud"]))},
 			{Name: "KernelSU.apk", Aliases: []string{"KernelSU.apk", "KernelSU_v3.3.1_32680-release.apk"}, Size: int64(len(filesData["KernelSU.apk"])), SHA256: ksuTestHash(string(filesData["KernelSU.apk"]))},
@@ -133,5 +125,57 @@ func TestImportKernelSUAndState(t *testing.T) {
 	_, err = ImportKernelSU(context.Background(), r, []ImportFile{{Path: badKo}}, Options{})
 	if errs.CodeOf(err) != errs.ComponentsRejected {
 		t.Fatalf("expected ComponentsRejected for wrong vermagic, got %v", err)
+	}
+}
+
+func TestFetchKernelSURequiresMatchingDownloads(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("KernelSU import is Windows-only")
+	}
+	profile, data := withKernelSUTestProfile(t)
+	dir := testutil.TempDir(t)
+	bin := filepath.Join(dir, "sdk", "emulator", root.CurrentPlatform().Emulator)
+	if err := os.MkdirAll(filepath.Dir(bin), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("emulator"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := kernelSUDownloadFile
+	t.Cleanup(func() { kernelSUDownloadFile = old })
+	calls := 0
+	tamper := true
+	kernelSUDownloadFile = func(_ context.Context, _ *download.Client, opts download.FileOptions) error {
+		calls++
+		content := data[filepath.Base(opts.Path)]
+		if tamper {
+			content = append([]byte(nil), content...)
+			content[0] ^= 1
+		}
+		return os.WriteFile(opts.Path, content, 0644)
+	}
+	ctx := context.Background()
+	if _, err := FetchKernelSU(ctx, r, Options{}); errs.CodeOf(err) != errs.NotReady || calls != 0 {
+		t.Fatalf("unpublished module: %v, downloads %d", err, calls)
+	}
+	for i := range profile.Files {
+		profile.Files[i].DownloadURL = "https://github.com/example/project/releases/download/v1/" + profile.Files[i].Name
+	}
+	kernelSUProfile = func() kernelsu.Profile { return profile }
+	if _, err := FetchKernelSU(ctx, r, Options{}); errs.CodeOf(err) != errs.ComponentsRejected || calls != 1 {
+		t.Fatalf("bad digest: %v, downloads %d", err, calls)
+	}
+	tamper = false
+	got, err := FetchKernelSU(ctx, r, Options{})
+	if err != nil || !got.Status.Ready || !got.Status.DownloadAvailable || calls != 6 {
+		t.Fatalf("fetch: %+v, %v, downloads %d", got, err, calls)
+	}
+	got, err = FetchKernelSU(ctx, r, Options{})
+	if err != nil || !got.Skipped || calls != 6 {
+		t.Fatalf("second fetch: %+v, %v, downloads %d", got, err, calls)
 	}
 }

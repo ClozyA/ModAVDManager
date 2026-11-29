@@ -85,6 +85,16 @@ func (s *server) handleKernelSUModules(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"index": i, "modules": mods})
 }
 
+func (s *server) handleFetchKernelSU(w http.ResponseWriter, r *http.Request) {
+	if err := s.checkFree(kindKernelSUImport, rootJobIndex); err != nil {
+		writeError(w, err)
+		return
+	}
+	s.respondJob(w)(s.startRootJob(kindKernelSUImport, func(ctx context.Context, j *job, _ backend) (any, error) {
+		return s.jobDiag(j).FetchKernelSU(ctx, func(p DiagProgress) { s.setDiagProgress(j, p) })
+	}))
+}
+
 func (s *server) handleImportKernelSU(w http.ResponseWriter, r *http.Request) {
 	if err := s.checkFree(kindKernelSUImport, rootJobIndex); err != nil {
 		writeError(w, err)

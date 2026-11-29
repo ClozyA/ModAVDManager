@@ -216,7 +216,6 @@
   "许可协议 %s 与固定版本的 SHA-256 不符": "License agreement %s does not match the pinned SHA-256",
   "许可协议另存了一份在：%v": "A copy of the license agreement was saved at: %v",
   "详细记录：%v": "Detailed log: %v",
-  "请使用 ModAVD CI 针对当前系统镜像内核编译的 kernelsu.ko（不是官方通用 KMI 预编译版）": "Use the kernelsu.ko built by ModAVD CI for the current system image kernel (not the upstream generic KMI prebuilt)",
   "请先把源文件移到 sdk/.staging 之外，再重新导入；原文件未改动": "Move the source file out of sdk/.staging first, then import again; the original file is unchanged",
   "请先腾出空间，再重新补全组件": "Free up some space first, then fetch components again",
   "请先自行关闭模拟器和私有 adb server，再重试": "Close the emulators and the private adb server yourself first, then try again",
@@ -245,5 +244,16 @@
   "退出码 %d": "exit code %d",
   "选不了旧目录迁移位置：%v": "Cannot choose a location to migrate the old folder to: %v",
   "需要登录的镜像请改用不带账号的地址": "For a mirror that requires login, use an address without credentials instead",
-  "默认，还没有设置过": "Default (never set)"
+  "默认，还没有设置过": "Default (never set)",
+  "KernelSU 模块大小与固定清单不符": "The KernelSU module size does not match the pinned manifest",
+  "没有可信的 KernelSU 模块 SHA-256": "No trusted SHA-256 is available for the KernelSU module",
+  "KernelSU 模块 SHA-256 与固定值不符": "The KernelSU module SHA-256 does not match the pinned value",
+  "一次只能导入一个 kernelsu.ko": "Only one kernelsu.ko can be imported at a time",
+  "请用与当前内核完全匹配的受信构建，自编模块需用 --lkm-sha256 显式确认 SHA-256": "Use a trusted build for the exact current kernel. For a local build, confirm the SHA-256 with --lkm-sha256.",
+  "KernelSU 不支持完整版本为 %s 的内核": "KernelSU is not available for kernel release %s",
+  "当前系统不支持 KernelSU 组件下载": "KernelSU component downloads are unavailable on this operating system",
+  "KernelSU 模块的正式下载尚未开放": "The official KernelSU module download is not yet available",
+  "使用本地 SDK 时不能下载 KernelSU 组件": "KernelSU components cannot be downloaded with a local SDK override",
+  "下载 KernelSU 文件失败：%v": "Failed to download KernelSU file: %v",
+  "下载的 KernelSU 文件大小或 SHA-256 不匹配：%s": "Downloaded KernelSU file has a mismatched size or SHA-256: %s"
 }

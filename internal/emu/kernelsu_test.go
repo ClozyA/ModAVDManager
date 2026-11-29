@@ -5,6 +5,10 @@ package emu
 import (
 	"archive/zip"
 	"context"
+	"encoding/binary"
+	"errors"
+
+	"modavd/internal/root"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,10 +35,10 @@ type ksuTestHooks struct {
 func (h *ksuTestHooks) install(t *testing.T) {
 	t.Helper()
 	oFind, oStart, oStop, oReady, oPatch := ksuFindQemu, ksuStart, ksuStop, ksuFilesReady, ksuPatchRamdisk
-	oInst, oStat, oPurge, oModInst, oModRem := ksuGuestInstall, ksuGuestStatus, ksuGuestPurge, ksuGuestModInst, ksuGuestModRem
+	oInst, oStat, oPurge, oModInst, oModRem, oCheck := ksuGuestInstall, ksuGuestStatus, ksuGuestPurge, ksuGuestModInst, ksuGuestModRem, ksuGuestDataCheck
 	t.Cleanup(func() {
 		ksuFindQemu, ksuStart, ksuStop, ksuFilesReady, ksuPatchRamdisk = oFind, oStart, oStop, oReady, oPatch
-		ksuGuestInstall, ksuGuestStatus, ksuGuestPurge, ksuGuestModInst, ksuGuestModRem = oInst, oStat, oPurge, oModInst, oModRem
+		ksuGuestInstall, ksuGuestStatus, ksuGuestPurge, ksuGuestModInst, ksuGuestModRem, ksuGuestDataCheck = oInst, oStat, oPurge, oModInst, oModRem, oCheck
 	})
 
 	ksuFilesReady = func(dir, wantKernel string) error {
@@ -62,7 +66,11 @@ func (h *ksuTestHooks) install(t *testing.T) {
 		h.calls = append(h.calls, "stop")
 		return nil, nil
 	}
-	ksuGuestInstall = func(_ *Manager, _ context.Context, _ int) error {
+	ksuGuestDataCheck = func(_ *Manager, _ context.Context, _ int) error {
+		h.calls = append(h.calls, "check-ownership")
+		return nil
+	}
+	ksuGuestInstall = func(_ *Manager, _ context.Context, _ int, _ string) error {
 		h.calls = append(h.calls, "guest-install")
 		return h.installErr
 	}
@@ -114,7 +122,7 @@ func makeTestModuleZip(t *testing.T, dir, filename, prop string) string {
 }
 
 func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
-	m, i := opsTestInstance(t)
+	m, i := setupKernelSUTestInstance(t)
 	ctx := context.Background()
 	h := &ksuTestHooks{
 		statusMods: []KernelSUModule{{ID: "meta-overlayfs", Name: "Meta OverlayFS", Version: "1.3.1", Enabled: true}},
@@ -122,7 +130,7 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	h.install(t)
 
 	// No -ramdisk before install.
-	if got := m.kernelSULaunchArgs(i); len(got) != 0 {
+	if got := kernelSUTestLaunchArgs(t, m, i); len(got) != 0 {
 		t.Fatalf("expected no launch args before install, got %v", got)
 	}
 
@@ -131,13 +139,13 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if err != nil || !res.Installed || !res.RamdiskPatched || !res.Restarted || !res.Stopped {
 		t.Fatalf("install failed: %+v %v", res, err)
 	}
-	wantCalls := []string{"ready", "patch", "start", "guest-install", "stop", "start", "guest-status", "stop"}
+	wantCalls := []string{"ready", "ready", "ready", "patch", "start", "check-ownership", "stop", "start", "guest-install", "stop", "start", "guest-status", "stop"}
 	if !slices.Equal(h.calls, wantCalls) {
 		t.Fatalf("install calls = %v, want %v", h.calls, wantCalls)
 	}
 
 	// Launch args now pass -ramdisk pointing to avd\mas_<i>.avd\modavd-ramdisk.img.
-	gotArgs := m.kernelSULaunchArgs(i)
+	gotArgs := kernelSUTestLaunchArgs(t, m, i)
 	wantRamdisk := filepath.Join(avd.Dir(m.Root, i), kernelSURamdiskName)
 	if !slices.Equal(gotArgs, []string{"-ramdisk", wantRamdisk}) {
 		t.Fatalf("launch args = %v, want [-ramdisk %s]", gotArgs, wantRamdisk)
@@ -158,7 +166,7 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 	if err != nil || res.Installed || res.RamdiskPatched {
 		t.Fatalf("uninstall failed: %+v %v", res, err)
 	}
-	if len(m.kernelSULaunchArgs(i)) != 0 {
+	if len(kernelSUTestLaunchArgs(t, m, i)) != 0 {
 		t.Fatal("expected no -ramdisk after uninstall")
 	}
 	if m.instanceInfo(ctx, in, nil, nil).KernelSU {
@@ -167,7 +175,7 @@ func TestKernelSUInstallUninstallAndLaunchArgs(t *testing.T) {
 }
 
 func TestKernelSUModuleBatchOrderAndRemove(t *testing.T) {
-	m, i := opsTestInstance(t)
+	m, i := setupKernelSUTestInstance(t)
 	ctx := context.Background()
 	h := &ksuTestHooks{
 		running: true,
@@ -179,7 +187,7 @@ func TestKernelSUModuleBatchOrderAndRemove(t *testing.T) {
 	h.install(t)
 
 	// Mark KernelSU enabled on instance.
-	if err := m.setKernelSUWanted(i, true); err != nil {
+	if _, err := m.KernelSU(ctx, i, "install", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -223,4 +231,166 @@ func TestParseKernelSUModuleList(t *testing.T) {
 		t.Fatalf("unexpected modules: %+v", mods)
 	}
 	var _ = kernelsu.ComponentVersion
+}
+
+func setupKernelSUTestInstance(t *testing.T) (*Manager, int) {
+	t.Helper()
+	m, _ := opsTestManager(t)
+	index := 0
+	created, err := m.Create(context.Background(), CreateRequest{Index: &index, filesOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kernel := make([]byte, 4096)
+	copy(kernel[0x202:], "HdrS")
+	binary.LittleEndian.PutUint16(kernel[0x20e:], 0x400)
+	copy(kernel[0x600:], kernelsu.WindowsX64API34Profile.KernelRelease+"\x00")
+	for path, data := range map[string][]byte{
+		filepath.Join(m.Root.RuntimeSDK(), root.SystemImageDir, "kernel-ranchu"): kernel,
+		filepath.Join(m.Root.RuntimeSDK(), root.SystemImageDir, "ramdisk.img"):   []byte("stock"),
+		filepath.Join(m.kernelSUDir(), "ksuinit"):                                []byte("ksuinit"),
+		filepath.Join(m.kernelSUDir(), "kernelsu.ko"):                            []byte("kernelsu.ko"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"ksud", "KernelSU.apk", "meta-overlayfs.zip", "source.properties"} {
+		if err := os.WriteFile(filepath.Join(m.kernelSUDir(), name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m, created.Index
+}
+
+func TestKernelSURestoresEarlierBootAndPreservesSourceOnFailure(t *testing.T) {
+	m, i := setupKernelSUTestInstance(t)
+	h := ksuTestHooks{running: true}
+	h.install(t)
+	path := kernelSURamdiskPath(m.Root, i)
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var overrides []string
+	ksuStart = func(_ *Manager, _ context.Context, _ int, options StartOptions) (*StartResult, error) {
+		if (options.kernelSURamdisk != "") != options.NoBridge {
+			t.Fatal("trial boots must defer bridge installation and its restart")
+		}
+		overrides = append(overrides, options.kernelSURamdisk)
+		if len(overrides) == 2 {
+			return nil, errs.New(errs.LaunchFailed, "second boot failed")
+		}
+		return &StartResult{}, nil
+	}
+	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.LaunchFailed {
+		t.Fatalf("install returned %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "old" || len(overrides) != 3 || overrides[0] == "" || overrides[0] != overrides[1] || overrides[2] != "" {
+		t.Fatalf("rollback: ramdisk %q, err %v, trial launches %v", got, err, overrides)
+	}
+}
+
+func TestKernelSUPurgeRequiresOwnershipAndBootsStock(t *testing.T) {
+	m, i := setupKernelSUTestInstance(t)
+	var h ksuTestHooks
+	h.install(t)
+	ctx := context.Background()
+	if _, err := m.KernelSU(ctx, i, "uninstall", true); errs.CodeOf(err) != errs.NotReady || len(h.calls) != 0 {
+		t.Fatalf("unmanaged purge: %v, calls %v", err, h.calls)
+	}
+	if _, err := m.KernelSU(ctx, i, "install", false); err != nil {
+		t.Fatal(err)
+	}
+	ramdisk := kernelSURamdiskPath(m.Root, i)
+	ksuStart = func(m *Manager, _ context.Context, _ int, o StartOptions) (*StartResult, error) {
+		if o.kernelSURamdisk != "" || len(kernelSUTestLaunchArgs(t, m, i)) != 0 {
+			t.Fatalf("cleanup attempted to boot the patched ramdisk")
+		}
+		if _, err := os.Stat(ramdisk); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("ramdisk still present at purge boot: %v", err)
+		}
+		h.calls = append(h.calls, "stock-start")
+		return &StartResult{}, nil
+	}
+	h.calls = nil
+	out, err := m.KernelSU(ctx, i, "uninstall", true)
+	if err != nil || !out.Stopped || kernelSUOwnsData(m.Root.InstanceMeta(i)) || !slices.Equal(h.calls, []string{"stock-start", "guest-purge", "stop"}) {
+		t.Fatalf("purge: %+v, %v, calls %v", out, err, h.calls)
+	}
+}
+
+func TestKernelSUKernelProbeNeedsLiveVersion(t *testing.T) {
+	for _, text := range []string{"ksud 3.3.1 (uapi: 5)", "version: 0\nuapi_version: 0", "version: 32680\nuapi_version: 4"} {
+		if _, ok := kernelSUProbeVersion(text); ok {
+			t.Fatalf("accepted unavailable or incompatible kernel: %s", text)
+		}
+	}
+	if version, ok := kernelSUProbeVersion("version: 32680\nuapi_version: 5\nlkm: true"); !ok || version != "32680" {
+		t.Fatalf("live version not accepted: %q", version)
+	}
+}
+
+func TestKernelSUPartialBatchReportsOnlySuccess(t *testing.T) {
+	m, i := setupKernelSUTestInstance(t)
+	h := ksuTestHooks{running: true}
+	h.install(t)
+	ctx := context.Background()
+	if _, err := m.KernelSU(ctx, i, "install", false); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	first := makeTestModuleZip(t, dir, "first.zip", "id=first\n")
+	second := makeTestModuleZip(t, dir, "second.zip", "id=second\n")
+	ksuGuestModInst = func(_ *Manager, _ context.Context, _ int, path string) error {
+		if path == second {
+			return errs.New(errs.LaunchFailed, "second module failed")
+		}
+		return nil
+	}
+	res, err := m.KernelSUInstallModules(ctx, i, []string{first, second}, true)
+	if errs.CodeOf(err) != errs.LaunchFailed || errs.DetailsOf(err)["kernelsu_written_modules"] != `["first"]` ||
+		len(res.Installed) != 1 || res.Installed[0].ID != "first" || res.Restarted {
+		t.Fatalf("partial batch: %+v, %v", res, err)
+	}
+}
+
+func kernelSUTestLaunchArgs(t *testing.T, m *Manager, i int) []string {
+	t.Helper()
+	in, err := m.instance(i)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.kernelSULaunchArgsFor(in)
+}
+
+func TestKernelSULaunchSkipsChangedRamdiskInputs(t *testing.T) {
+	m, i := setupKernelSUTestInstance(t)
+	var h ksuTestHooks
+	h.install(t)
+	if _, err := m.KernelSU(context.Background(), i, "install", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.kernelSUDir(), "ksuinit"), []byte("replacement"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if args := kernelSUTestLaunchArgs(t, m, i); len(args) != 0 {
+		t.Fatalf("expected stock ramdisk after an input changed, got %v", args)
+	}
+}
+
+func TestKernelSUInstallDoesNotClaimExistingGuestData(t *testing.T) {
+	m, i := setupKernelSUTestInstance(t)
+	var h ksuTestHooks
+	h.install(t)
+	ksuGuestDataCheck = func(*Manager, context.Context, int) error { return errs.New(errs.NotReady, "existing unmanaged data") }
+	if _, err := m.KernelSU(context.Background(), i, "install", false); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("existing data check: %v", err)
+	}
+	if kernelSUOwnsData(m.Root.InstanceMeta(i)) || slices.Contains(h.calls, "guest-install") {
+		t.Fatalf("claimed existing guest data: %v", h.calls)
+	}
 }

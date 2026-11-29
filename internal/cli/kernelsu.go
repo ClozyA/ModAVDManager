@@ -39,7 +39,7 @@ func runImportKernelSU(c *cmdCtx) (any, error) {
 		return nil, err
 	}
 	var last time.Time
-	o := components.Options{Log: c.log, Progress: func(p components.Progress) {
+	o := components.Options{Log: c.log, KernelSULKMSHA256: c.inv.strOpt("lkm-sha256"), Progress: func(p components.Progress) {
 		if !p.Final && !last.IsZero() && time.Since(last) < 2*time.Second {
 			return
 		}
@@ -50,6 +50,9 @@ func runImportKernelSU(c *cmdCtx) (any, error) {
 }
 
 func kernelSUStateLine(s components.KernelSUStatus) string {
+	if !s.InstallSupported {
+		return "KernelSU 仅支持 Windows x86_64 实例"
+	}
 	if s.Ready {
 		line := "✓ KernelSU"
 		if s.Version != "" {
@@ -109,6 +112,13 @@ func runKernelSU(c *cmdCtx) (any, error) {
 	}
 	action := strings.ToLower(c.inv.pos[1])
 	purge := c.inv.boolOpt("purge")
+	yes := c.inv.boolOpt("yes")
+	if yes && (action != "uninstall" || !purge) {
+		return nil, errs.New(errs.Usage, "--yes 只用于 ksu <i> uninstall --purge")
+	}
+	if action == "uninstall" && purge && !yes {
+		return nil, errs.New(errs.Usage, "清理 KernelSU 客体数据需要 --yes 确认")
+	}
 	noReboot := c.inv.boolOpt("no-reboot")
 
 	switch action {

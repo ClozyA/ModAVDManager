@@ -42,11 +42,11 @@ export async function openKernelSU(i, action) {
     h('p', { id: desc, class: 'store-q' }, install
       ? tNode(t('为{who}单独生成带 KernelSU 的 ramdisk（不改全局系统镜像），装入 ksud、KernelSU Manager 和 meta-overlayfs 模块系统。'), { who: h('strong', { text: who }) })
       : tNode(t('移除{who}的 KernelSU ramdisk，恢复原版镜像启动。'), { who: h('strong', { text: who }) })),
-    !install && h('label', { class: 'checkbox' }, purgeBox, h('span', { text: t('同时清理实例内的 /data/adb 和 KernelSU Manager 应用') })),
+    !install && h('label', { class: 'checkbox' }, purgeBox, h('span', { text: t('同时清理管理器安装的 KernelSU 数据和应用（保留共享模块目录）') })),
     h('div', { class: 'note-box tone-info' }, icon('info'), h('span', {
       text: install
-        ? t('要冷启动两次以激活 meta-overlayfs，期间这台实例不能用。{how}', { how })
-        : t('如果实例正在运行，会重启一次生效。{how}', { how }),
+        ? t('实验功能。首次启用可能先用原版镜像检查客体数据，再冷启动两次以激活 meta-overlayfs。{how}', { how })
+        : t('恢复原版启动。未勾选清理时，客体内的应用和数据会保留。{how}', { how }),
     })));
   const ctl = openDialog({
     title: install ? t('启用 KernelSU？') : t('移除 KernelSU？'), cls: 'dlg-store', form: true, desc,
@@ -130,7 +130,9 @@ export async function openKernelSUModules(i) {
     sub: t('{who}的 KernelSU 模块管理与一键导入', { who }),
     cls: 'dlg-store',
     light: true,
-    body: h('div', { class: 'dlg-body' }, statusNote, listEl, input),
+    body: h('div', { class: 'dlg-body' },
+      h('p', { class: 'f-hint', text: t('模块会以 root 运行。仅导入你信任的第三方代码。') }),
+      statusNote, listEl, input),
     actions: { cancel: btn('btn btn-ghost', t('关闭'), () => ctl.close()), ok: pickBtn },
   });
   input.addEventListener('change', () => {

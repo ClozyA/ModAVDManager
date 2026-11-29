@@ -1,2 +1,2 @@
-新增按实例启用 KernelSU 与一键批量导入模块（ReZygisk、LSPosed 等）功能。
-Add per-instance KernelSU setup and batch module import (ReZygisk, LSPosed, etc.).
+新增 Windows x86_64 KernelSU 实验功能，可按实例启用和批量导入受信的模块。第三方模块在客体内以 root 运行。
+Added experimental per-instance KernelSU and batch module import for Windows x86_64. Import only trusted third-party modules, which run as root inside the guest.

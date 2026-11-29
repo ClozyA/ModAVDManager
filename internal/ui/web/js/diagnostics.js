@@ -137,17 +137,22 @@ export function ksuBox() {
     fillKSUBox(b);
   });
   b.own = btn('btn btn-secondary btn-sm', [icon('folder'), t('导入 KernelSU 文件…')], () => { if (b.own.getAttribute('aria-disabled') !== 'true') b.input.click(); });
+  b.download = btn('btn btn-secondary btn-sm', [icon('download'), t('下载 KernelSU 组件')], () => {
+    if (b.download.disabled) return;
+    startJob(api.post('/api/components/fetch-ksu', {})).catch(toastError);
+  });
   b.pill = h('span', { class: 'pill tone-idle', text: t('没有') });
   b.state = h('p', { class: 'store-state tone-ok', hidden: true });
   b.text = h('span');
   b.cancel = btn('btn btn-ghost btn-sm', t('取消'), () => b.id && A.cancelJob(b.id));
   b.running = h('div', { class: 'diag-running', role: 'status', hidden: true }, h('span', { class: 'spin' }), b.text, b.cancel);
   b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
-  b.choose = h('div', { class: 'diag-actions' }, b.own);
+  b.choose = h('div', { class: 'diag-actions' }, b.download, b.own);
   b.note = h('p', { class: 'store-note' });
+  b.links = h('ul');
   b.el = h('section', { class: 'store-box', 'aria-labelledby': 'ksu-box-t', tabindex: '-1' },
-    h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),
-    b.note, b.state, b.running, b.err, b.choose, b.input);
+    h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),
+    b.note, b.links, b.state, b.running, b.err, b.choose, b.input);
   fillKSUBox(b);
   return b;
 }
@@ -160,7 +165,11 @@ export function fillKSUBox(b) {
   const failed = b.local || (last && last.state === 'failed' ? last.error || {} : null);
   setText(b.pill, cap(ready ? t('已就绪') : st ? t('没有') : t('未知')));
   b.pill.className = 'pill tone-' + (ready ? 'ok' : 'idle');
-  setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里一键启用 KernelSU 并导入 ReZygisk、LSPosed 等模块。', { ver: (st && st.kernel_version) || '6.1.23' }));
+  setText(b.note, t('导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里一键启用 KernelSU 并导入 ReZygisk、LSPosed 等模块。', { ver: (st && st.kernel_version) || '—' }));
+  b.download.disabled = !st?.download_available || !!upload || !!imp || !!activeJob('components') || !!activeJob('playstore-import');
+  b.download.title = !st?.download_available ? t('正式模块尚未发布') : '';
+  b.links.replaceChildren(...(st?.files || []).filter(f => f.download_url).map(f =>
+    h('li', {}, h('a', { href: f.download_url, target: '_blank', rel: 'noopener noreferrer', text: f.name }))));
   attr(b.own, 'aria-disabled', imp || upload ? true : null);
   b.state.hidden = !ready;
   if (ready) {

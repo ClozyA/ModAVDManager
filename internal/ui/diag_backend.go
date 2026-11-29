@@ -22,6 +22,7 @@ var (
 	diagFetch      = components.Fetch
 	diagImport     = components.ImportPlayStore
 	diagImportKSU  = components.ImportKernelSU
+	diagFetchKSU   = components.FetchKernelSU
 	diagCollect    = report.Collect
 	diagConfig     = report.BuildConfig
 )
@@ -82,6 +83,14 @@ func (b *realDiagBackend) Fetch(ctx context.Context, accept, playStore bool, sou
 
 func (b *realDiagBackend) ImportPlayStore(ctx context.Context, files []components.ImportFile, progress func(DiagProgress)) (*components.PlayStoreImportResult, error) {
 	return diagImport(ctx, b.r, files, components.Options{Log: b.log, Progress: func(p components.Progress) {
+		if progress != nil {
+			progress(diagProgressFromComponent(p))
+		}
+	}})
+}
+
+func (b *realDiagBackend) FetchKernelSU(ctx context.Context, progress func(DiagProgress)) (*components.KernelSUImportResult, error) {
+	return diagFetchKSU(ctx, b.r, components.Options{Log: b.log, Progress: func(p components.Progress) {
 		if progress != nil {
 			progress(diagProgressFromComponent(p))
 		}
