@@ -58,7 +58,9 @@ func newIXGuest(t *testing.T) *ixGuest {
 	}
 	stub("pm", `echo "$*" >> "$MODAVD_IX_ROOT/pm.log"
 case "$1" in
-path) if [ -f "$MODAVD_IX_ROOT/system/priv-app/InstallerXRevived/InstallerXRevived.apk" ]; then
+path) if [ -f "$MODAVD_IX_ROOT/pm.path" ]; then
+        cat "$MODAVD_IX_ROOT/pm.path"
+      elif [ -f "$MODAVD_IX_ROOT/system/priv-app/InstallerXRevived/InstallerXRevived.apk" ]; then
         echo package:/system/priv-app/InstallerXRevived/InstallerXRevived.apk
       fi ;;
 esac`)
@@ -66,6 +68,13 @@ esac`)
 f=$(cat "$MODAVD_IX_ROOT/chcon.fail" 2>/dev/null)
 if [ -n "$f" ]; then case "$1" in *"$f"*) exit 1 ;; esac; fi
 exit 0`)
+	stub("rm", `f=$(cat "$MODAVD_IX_ROOT/rm.fail" 2>/dev/null)
+if [ -n "$f" ]; then
+  for a in "$@"; do
+    case "$a" in *"$f"*) exit 1 ;; esac
+  done
+fi
+if [ -x /bin/rm ]; then exec /bin/rm "$@"; else exec /usr/bin/rm "$@"; fi`)
 	for _, name := range []string{"remount", "chown", "sync"} {
 		stub(name, "exit 0")
 	}
@@ -160,7 +169,7 @@ func TestInstallerXScriptInstallAndIdempotent(t *testing.T) {
 		t.Fatalf("upgraded apk content=%q err=%v", string(got), err)
 	}
 
-	// Postboot grants notification permission without hiding the launcher icon.
+	// Postboot grants notification permission once without hiding the launcher icon.
 	out, code = g.run("postboot")
 	if code != 0 || !strings.Contains(out, "RESULT ok") {
 		t.Fatalf("postboot: code=%d out=%q", code, out)
@@ -169,11 +178,64 @@ func TestInstallerXScriptInstallAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(pmLog), "grant com.rosan.installer.x.revived android.permission.POST_NOTIFICATIONS") {
-		t.Fatalf("pm.log missing notification grant: %s", pmLog)
+	if strings.Count(string(pmLog), "grant com.rosan.installer.x.revived android.permission.POST_NOTIFICATIONS") != 1 {
+		t.Fatalf("pm.log should have 1 notification grant: %s", pmLog)
 	}
 	if strings.Contains(string(pmLog), "LauncherAlias") {
 		t.Fatalf("postboot should not disable LauncherAlias: %s", pmLog)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/data/local/tmp/modavd-installerx.notified")); err != nil {
+		t.Fatalf("postboot marker missing: %v", err)
+	}
+
+	// Second postboot sees the marker and does not re-grant (respecting user revocation).
+	out, code = g.run("postboot")
+	if code != 0 || !strings.Contains(out, "RESULT marked") {
+		t.Fatalf("second postboot should be marked: code=%d out=%q", code, out)
+	}
+	pmLog, err = os.ReadFile(filepath.FromSlash(g.root + "/pm.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(pmLog), "grant com.rosan.installer.x.revived android.permission.POST_NOTIFICATIONS") != 1 {
+		t.Fatalf("second postboot must not re-grant: %s", pmLog)
+	}
+}
+
+func TestInstallerXScriptPostBootIgnoresUserInstalledCopy(t *testing.T) {
+	g := newIXGuest(t)
+	g.write(g.root+"/pm.path", "package:/data/app/~~abc/com.rosan.installer.x.revived/base.apk\n")
+
+	out, code := g.run("postboot")
+	if code != 0 || !strings.Contains(out, "RESULT absent") {
+		t.Fatalf("user-installed copy must be ignored: code=%d out=%q", code, out)
+	}
+	pmLog, _ := os.ReadFile(filepath.FromSlash(g.root + "/pm.log"))
+	if strings.Contains(string(pmLog), "grant ") {
+		t.Fatalf("must not grant permission to user-installed /data/app copy: %s", pmLog)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/data/local/tmp/modavd-installerx.notified")); !os.IsNotExist(err) {
+		t.Fatalf("marker should not be created for user-installed copy, err=%v", err)
+	}
+}
+
+func TestInstallerXScriptRollsBackWhenStockRemovalFails(t *testing.T) {
+	g := newIXGuest(t)
+	g.stage("apk-v1", "<permissions/>")
+	g.write(g.root+"/rm.fail", "GooglePackageInstaller")
+
+	out, code := g.run("install")
+	if code == 0 || !strings.Contains(out, "RESULT failed") {
+		t.Fatalf("expected failure when removing stock installer fails: code=%d out=%q", code, out)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/priv-app/GooglePackageInstaller/GooglePackageInstaller.apk")); err != nil {
+		t.Fatalf("stock installer must remain intact: %v", err)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/priv-app/InstallerXRevived")); !os.IsNotExist(err) {
+		t.Fatalf("InstallerXRevived must be rolled back when stock removal fails, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml")); !os.IsNotExist(err) {
+		t.Fatalf("privapp xml must be rolled back when stock removal fails, err=%v", err)
 	}
 }
 

@@ -12,16 +12,21 @@ package emu
 // setupGuestInstaller idempotently grants POST_NOTIFICATIONS while leaving launcher icon visibility to the user.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"modavd/internal/adb"
+	"modavd/internal/apk"
 	"modavd/internal/guest"
 	"modavd/internal/root"
 )
@@ -29,11 +34,12 @@ import (
 const (
 	installerXPackage = root.InstallerPackage
 
-	installerXGuestDir      = "/data/local/tmp/modavd-installerx"
-	installerXApkTarget     = "/system/priv-app/InstallerXRevived/InstallerXRevived.apk"
-	installerXXmlTarget     = "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml"
-	installerXPushTimeout   = 2 * time.Minute
-	installerXScriptTimeout = 2 * time.Minute
+	installerXGuestDir       = "/data/local/tmp/modavd-installerx"
+	installerXNotifiedMarker = "/data/local/tmp/modavd-installerx.notified"
+	installerXApkTarget      = "/system/priv-app/InstallerXRevived/InstallerXRevived.apk"
+	installerXXmlTarget      = "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml"
+	installerXPushTimeout    = 2 * time.Minute
+	installerXScriptTimeout  = 2 * time.Minute
 )
 
 // installerXPermissionsXML is the exact API 34 privileged-permission allowlist verified on Android 14 with
@@ -55,12 +61,14 @@ const installerXProbeScript = `s1=$(sha256sum ` + installerXApkTarget + ` 2>/dev
 	`s2=$(sha256sum ` + installerXXmlTarget + ` 2>/dev/null); echo "xml=${s2%% *}"; ` +
 	`if [ -e /system/priv-app/GooglePackageInstaller ] || [ -e /system/priv-app/PackageInstaller ]; then echo native=1; else echo native=0; fi`
 
-// installerXPostBootScript grants POST_NOTIFICATIONS once com.rosan.installer.x.revived is active in the booted guest,
-// leaving its launcher icon visible by default so users can open its settings directly.
-const installerXPostBootScript = `p=$(pm path ` + installerXPackage + ` 2>/dev/null | head -1); ` +
-	`[ -n "$p" ] || { echo absent; exit 0; }; ` +
-	`pm grant ` + installerXPackage + ` android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true; ` +
-	`echo ok`
+// installerXPostBootScript grants POST_NOTIFICATIONS once for ModAVD's system-installed InstallerX-Revived, leaving
+// its launcher icon visible by default, ignoring user-installed /data/app copies, and respecting later user revocation
+// via installerXNotifiedMarker.
+const installerXPostBootScript = `p=$(pm path ` + installerXPackage + ` 2>/dev/null | tr -d '\r' | head -1); ` +
+	`[ "$p" = "package:` + installerXApkTarget + `" ] || { echo absent; exit 0; }; ` +
+	`[ -e ` + installerXNotifiedMarker + ` ] && { echo marked; exit 0; }; ` +
+	`pm grant ` + installerXPackage + ` android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || { echo failed; exit 1; }; ` +
+	`touch ` + installerXNotifiedMarker + ` 2>/dev/null && sync; echo ok`
 
 // Hooks for tests (without a running emulator).
 var (
@@ -74,21 +82,85 @@ type installerXPayloadInfo struct {
 	XMLSHA  string
 }
 
+type installerXManifestFile struct {
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+}
+
 func installerXXMLSHA() string {
 	sum := sha256.Sum256([]byte(installerXPermissionsXML))
 	return hex.EncodeToString(sum[:])
 }
 
+func (m *Manager) warnInstallerX(format string, args ...any) {
+	if m.Log != nil {
+		m.Log.Warnf(format, args...)
+	}
+}
+
+// verifyInstallerXManifest checks apkSize and apkSHA against modavd-manifest.json when the manifest exists and lists
+// components/installerx-revived.apk. A missing manifest (dev root) or a manifest that does not list the component
+// (older root with a dropped-in APK) is allowed; a malformed manifest or a mismatched size/hash is rejected.
+func (m *Manager) verifyInstallerXManifest(apkSize int64, apkSHA string) error {
+	data, err := root.ReadFileShared(m.Root.ManifestPath())
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("读不出 %s: %v", root.ManifestFile, err)
+	}
+	var mf struct {
+		Files map[string]installerXManifestFile `json:"files"`
+	}
+	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")), &mf); err != nil {
+		return fmt.Errorf("解析不了 %s: %v", root.ManifestFile, err)
+	}
+	rel := "components/" + root.InstallerAPKName
+	want, ok := mf.Files[rel]
+	if !ok {
+		return nil
+	}
+	wantSHA := strings.ToLower(strings.TrimSpace(want.SHA256))
+	if !isSHA256Hex(wantSHA) || want.Size <= 0 {
+		return fmt.Errorf("%s 里 %s 的校验条目无效", root.ManifestFile, rel)
+	}
+	if apkSize != want.Size || !strings.EqualFold(apkSHA, wantSHA) {
+		return fmt.Errorf("%s 与 %s 不符（大小 %d/%d，SHA-256 %s/%s）", rel, root.ManifestFile, apkSize, want.Size, apkSHA, wantSHA)
+	}
+	return nil
+}
+
 func (m *Manager) installerXPayload() (installerXPayloadInfo, bool) {
 	apkPath := m.Root.InstallerAPK()
 	b, err := os.ReadFile(apkPath)
-	if err != nil || len(b) == 0 {
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			m.warnInstallerX("应用安装器跳过: 读不出 %s: %v", apkPath, err)
+		}
+		return installerXPayloadInfo{}, false
+	}
+	if len(b) == 0 {
+		m.warnInstallerX("应用安装器跳过: %s 为空", apkPath)
 		return installerXPayloadInfo{}, false
 	}
 	apkSum := sha256.Sum256(b)
+	apkSHA := hex.EncodeToString(apkSum[:])
+	if err := m.verifyInstallerXManifest(int64(len(b)), apkSHA); err != nil {
+		m.warnInstallerX("应用安装器跳过: %v", err)
+		return installerXPayloadInfo{}, false
+	}
+	mf, err := apk.ReadManifest(apkPath)
+	if err != nil {
+		m.warnInstallerX("应用安装器跳过: %s 不是有效的 APK: %v", apkPath, err)
+		return installerXPayloadInfo{}, false
+	}
+	if mf.Package != installerXPackage || mf.VersionCode <= 0 {
+		m.warnInstallerX("应用安装器跳过: %s 的包名或版本号不对（%q，%d）", apkPath, mf.Package, mf.VersionCode)
+		return installerXPayloadInfo{}, false
+	}
 	return installerXPayloadInfo{
 		APKPath: apkPath,
-		APKSHA:  hex.EncodeToString(apkSum[:]),
+		APKSHA:  apkSHA,
 		XMLSHA:  installerXXMLSHA(),
 	}, true
 }
