@@ -3,8 +3,8 @@
 // stays down), offline=1 (it never connects), shotfail=1 (every screenshot answers 500), diag=components-error|components-fail
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
-// nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: the official module not published
-// and nothing imported, the default; imported; downloadable). window.__mockShots counts
+// nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
+// module and nothing imported; imported; downloadable, the default). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
 
@@ -268,18 +268,18 @@ function storeStatus() {
     files: STORE_FILES.map(([name, guest, size]) => ({ name, guest, size, present: s.ready })) };
 }
 
-// ---- KernelSU (实验): the root's five files (GET /api/components kernelsu). db.ksu (?ksu=): none (the default: the
-// official module not published, nothing imported), ready (imported from the command line), download (the official
-// module published, not downloaded yet).
-const KSU_FILES = [['kernelsu.ko', 0, true], ['ksuinit', 658968], ['ksud', 5804528], ['KernelSU.apk', 13637206], ['meta-overlayfs.zip', 451415]];
+// ---- KernelSU (实验): the root's five files (GET /api/components kernelsu). db.ksu (?ksu=): download (the default:
+// the official module pinned, not downloaded yet), none (a build without the official module, nothing imported),
+// ready (downloaded or imported).
+const KSU_FILES = [['kernelsu.ko', 259976, true], ['ksuinit', 658968], ['ksud', 5804528], ['KernelSU.apk', 13637206], ['meta-overlayfs.zip', 451415]];
 
 function ksuStatus() {
-  const k = db.ksu || 'none';
+  const k = db.ksu || 'download';
   const ready = k === 'ready';
   const download = k === 'download';
   return { dir: ROOT + '\\sdk\\kernelsu', ready, source: ready ? 'import' : '', version: ready ? '3.3.1' : '',
     kernel_version: '6.1.23-android14-4-00257-g7e35917775b8-ab9964412', download_available: download, install_supported: true,
-    files: KSU_FILES.map(([name, size, lkm]) => ({ name, size: lkm && download ? 2097152 : size, present: ready, ...(lkm ? { is_lkm: true } : {}),
+    files: KSU_FILES.map(([name, size, lkm]) => ({ name, size, present: ready, ...(lkm ? { is_lkm: true } : {}),
       ...(!lkm || download ? { download_url: `https://github.com/ModAVD/ModAVDKernelSU/releases/download/mock/${name}` } : {}) })) };
 }
 

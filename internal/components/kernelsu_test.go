@@ -173,6 +173,102 @@ func TestKernelSULKMAdvice(t *testing.T) {
 	}
 }
 
+// TestOfficialKernelSUProfilePinned: the built-in profile pins the official kernelsu.ko (size and SHA-256), so the
+// official module can be downloaded and the manager offers KernelSU.
+func TestOfficialKernelSUProfilePinned(t *testing.T) {
+	profile := kernelsu.CurrentProfile()
+	if !kernelSUDownloadReady(profile) {
+		t.Fatalf("the built-in KernelSU profile is not downloadable: %+v", profile.Files)
+	}
+	lkm := profile.Files[0]
+	if !lkm.IsLKM || lkm.Size != 259976 || lkm.SHA256 != "309e048bc2aebcfa493c2b43274f4298c9105438c3be48d23be50b93aa4557c6" ||
+		lkm.DownloadURL != kernelsu.OfficialLKMDownloadURL {
+		t.Fatalf("official LKM pin: %+v", lkm)
+	}
+}
+
+// TestOfficialKernelSURefusesOtherLKM: with the pin, a kernelsu.ko that is not the official one (here one built for
+// the right kernel) is refused as not matching the pin; the command line says --lkm-sha256 trusts a self-built one,
+// the page points at its download button and the command, and --lkm-sha256 with the module's digest takes it.
+func TestOfficialKernelSURefusesOtherLKM(t *testing.T) {
+	profile := kernelsu.CurrentProfile()
+	data := makeSyntheticLKM(profile.KernelRelease + " SMP preempt mod_unload modversions")
+	ko := filepath.Join(t.TempDir(), "kernelsu.ko")
+	if err := os.WriteFile(ko, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name     string
+		fromPage bool
+		want     []string
+	}{
+		{"command line", false, []string{"--lkm-sha256"}},
+		{"page", true, []string{"下载 KernelSU 组件", "modavd components import-ksu", "--lkm-sha256"}},
+	} {
+		_, err := classifyKernelSUImport([]ImportFile{{Path: ko}}, profile, profile.KernelRelease, "", c.fromPage)
+		if errs.CodeOf(err) != errs.ComponentsRejected {
+			t.Fatalf("%s: want the module refused, got %v", c.name, err)
+		}
+		e := errs.As(err)
+		if !strings.Contains(e.Message, "固定") {
+			t.Errorf("%s: message %q should say it does not match the pin", c.name, e.Message)
+		}
+		if strings.Contains(e.Advice, "尚未发布") {
+			t.Errorf("%s: advice %q still says the module is unreleased", c.name, e.Advice)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(e.Advice, w) {
+				t.Errorf("%s: advice %q lacks %q", c.name, e.Advice, w)
+			}
+		}
+	}
+	sum := sha256.Sum256(data)
+	if _, err := classifyKernelSUImport([]ImportFile{{Path: ko}}, profile, profile.KernelRelease, hex.EncodeToString(sum[:]), false); err != nil {
+		t.Fatalf("--lkm-sha256 should trust the self-built module: %v", err)
+	}
+}
+
+// TestFetchKernelSUOfficialChecksPin: with the built-in profile the root offers the download, fetch asks for the
+// official kernelsu.ko at its pinned size, and a download that is not that file is refused (no network: a stub).
+func TestFetchKernelSUOfficialChecksPin(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("KernelSU import is Windows-only")
+	}
+	dir := testutil.TempDir(t)
+	bin := filepath.Join(dir, "sdk", "emulator", root.CurrentPlatform().Emulator)
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("emulator"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := root.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := KernelSUState(r)
+	if !st.DownloadAvailable || st.Ready || st.Files[0].DownloadURL != kernelsu.OfficialLKMDownloadURL {
+		t.Fatalf("state with the built-in profile: %+v", st)
+	}
+	old := kernelSUDownloadFile
+	t.Cleanup(func() { kernelSUDownloadFile = old })
+	var asked []download.FileOptions
+	kernelSUDownloadFile = func(_ context.Context, _ *download.Client, opts download.FileOptions) error {
+		asked = append(asked, opts)
+		return os.WriteFile(opts.Path, make([]byte, opts.Size), 0o644) // the right size, not the official content
+	}
+	_, err = FetchKernelSU(context.Background(), r, Options{})
+	if errs.CodeOf(err) != errs.ComponentsRejected || !strings.Contains(errs.As(err).Message, "kernelsu.ko") {
+		t.Fatalf("a download that is not the official module: %v", err)
+	}
+	if len(asked) != 1 || asked[0].URL != kernelsu.OfficialLKMDownloadURL || asked[0].Size != kernelsu.OfficialLKMSize {
+		t.Fatalf("downloads %+v", asked)
+	}
+	if KernelSUState(r).Ready {
+		t.Fatal("a refused download should leave KernelSU not ready")
+	}
+}
+
 func TestFetchKernelSURequiresMatchingDownloads(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("KernelSU import is Windows-only")

@@ -6,7 +6,7 @@ import { api } from './api.js';
 import { S, instance } from './store.js';
 import { openDialog, toast, toastError } from './ui.js';
 import { quoted } from './format.js';
-import { loadDiagnostics, KSU_RISK } from './diagnostics.js';
+import { loadDiagnostics, ksuRiskNote } from './diagnostics.js';
 import { openCheck } from './panels.js';
 import * as A from './actions.js';
 
@@ -43,7 +43,7 @@ export async function openKernelSU(i, action) {
       ? tNode(t('为{who}单独生成带 KernelSU 的 ramdisk（不改全局系统镜像），装入 ksud、KernelSU Manager 和 meta-overlayfs 模块系统。'), { who: h('strong', { text: who }) })
       : tNode(t('移除{who}的 KernelSU ramdisk，恢复原版镜像启动。'), { who: h('strong', { text: who }) })),
     !install && h('label', { class: 'checkbox' }, purgeBox, h('span', { text: t('同时清理管理器安装的 KernelSU 数据和应用（保留共享模块目录）') })),
-    install && h('div', { class: 'note-box tone-warn' }, icon('alert'), h('span', { text: KSU_RISK })),
+    install && ksuRiskNote(),
     h('div', { class: 'note-box tone-info' }, icon('info'), h('span', {
       text: install
         ? t('实验功能。首次启用可能先用原版镜像检查客体数据，再冷启动两次以激活 meta-overlayfs。{how}', { how })
@@ -51,6 +51,8 @@ export async function openKernelSU(i, action) {
     })));
   const ctl = openDialog({
     title: install ? t('启用 KernelSU？') : t('移除 KernelSU？'), cls: 'dlg-store', form: true, desc,
+    // 启用: the issue link in the warning is the body's first focusable; start on 取消 instead (Enter does not enable)
+    focus: install ? '.dlg-foot .btn-ghost' : undefined,
     body,
     actions: { ok },
     onSubmit() {
