@@ -65,6 +65,10 @@ const installerXProbeScript = `s1=$(sha256sum ` + installerXApkTarget + ` 2>/dev
 	`s2=$(sha256sum ` + installerXXmlTarget + ` 2>/dev/null); echo "xml=${s2%% *}"; ` +
 	`n=0; for f in /system/priv-app/GooglePackageInstaller/*.apk /system/priv-app/PackageInstaller/*.apk; do [ -f "$f" ] && n=1; done; echo "native=$n"`
 
+// errInstallerXUnsafe signals that installerx.sh left the guest with 0 or 2+ system installer APKs after a failed
+// rollback; callers must skip the cold boot and surface recovery advice instead of bootlooping Android.
+var errInstallerXUnsafe = errors.New("installerx unsafe installer state")
+
 // Hooks for tests (without a running emulator).
 var (
 	installerXInstallHook    = (*Manager).installGuestInstaller
@@ -285,6 +289,9 @@ func (m *Manager) installGuestInstaller(ctx context.Context, i int) (bool, error
 		return true, nil
 	case "unchanged":
 		return false, nil
+	case "unsafe":
+		detail := orText(tail(joinNonEmptyLines(res.Out, " | "), 240), fmt.Sprintf("退出码 %d", res.Code))
+		return false, fmt.Errorf("%w: %s", errInstallerXUnsafe, detail)
 	default:
 		detail := orText(tail(joinNonEmptyLines(res.Out, " | "), 240), fmt.Sprintf("退出码 %d", res.Code))
 		return false, fmt.Errorf("%s（%s）", orText(got, "failed"), detail)

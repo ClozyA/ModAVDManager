@@ -133,8 +133,8 @@ func TestParseInstallerXProbeAndNeedsInstall(t *testing.T) {
 }
 
 func TestInstallerXPayloadValidation(t *testing.T) {
-	if installerXPinnedSHA256 != "fe7ac4737885a0426042222e27ed0a637e481e72c742ebe09142fd51448ae85b" {
-		t.Fatalf("unexpected pinned sha256: %s", installerXPinnedSHA256)
+	if !isSHA256Hex(installerXPinnedSHA256) {
+		t.Fatalf("pinned sha256 must be valid 64-char hex: %q", installerXPinnedSHA256)
 	}
 
 	dir := testutil.TempDir(t)

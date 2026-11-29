@@ -24,6 +24,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -398,6 +399,11 @@ func (m *Manager) installBridge(ctx context.Context, i int, opt StartOptions, re
 		if run.Code == 0 {
 			// Piggyback the bundled guest installer (InstallerX-Revived) onto the same writable pass and cold boot.
 			if changed, ierr := installerXInstallHook(mm, ctx, i); ierr != nil {
+				if errors.Is(ierr, errInstallerXUnsafe) {
+					mm.Log.Warnf("实例 %d 应用安装器回滚后状态异常，跳过本次冷启动: %v；%s", i, ierr,
+						bridgeUpdateRecovery(i, bridgeMarker(m.Root, i), run.LogFile))
+					break
+				}
 				mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
 			} else if changed {
 				mm.Log.Infof("实例 %d 已写入应用安装器 InstallerX-Revived，随本次冷启动生效", i)
@@ -500,6 +506,12 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 	if installerStale {
 		changed, ierr := installerXInstallHook(mm, ctx, i)
 		if ierr != nil {
+			if errors.Is(ierr, errInstallerXUnsafe) {
+				mm.Log.Warnf("实例 %d 应用安装器回滚后状态异常，跳过本次冷启动: %v；%s", i, ierr,
+					bridgeUpdateRecovery(i, bridgeMarker(m.Root, i), logFile))
+				res.Warnings = append(res.Warnings, col.Messages()...)
+				return res, nil
+			}
 			mm.Log.Warnf("实例 %d 没装上应用安装器 InstallerX-Revived，下次开机再试: %v", i, ierr)
 		} else if changed {
 			mm.Log.Infof("实例 %d 已写入应用安装器 InstallerX-Revived，随本次冷启动生效", i)

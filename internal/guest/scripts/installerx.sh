@@ -4,7 +4,7 @@
 #   sh installerx.sh install|status|postboot <dir>
 # <dir> holds want.txt ("<apk_sha256> <xml_sha256>") and, for install, InstallerXRevived.apk and
 # privapp-permissions.xml. Each run ends with one line "RESULT <word>":
-#   install:  installed | unchanged | not-writable | bad-file | failed
+#   install:  installed | unchanged | not-writable | bad-file | unsafe | failed
 #   status:   installed | absent | outdated
 #   postboot: ok | marked | absent | failed
 # MODAVD_IX_ROOT prefixes every absolute path (tests only; unset in the guest).
@@ -20,7 +20,9 @@ NOTIFIED_MARKER=/data/local/tmp/modavd-installerx.notified
 OVERLAY_NAME=ModAVDInstallerX
 OVERLAY_ID="com.android.shell:$OVERLAY_NAME"
 OVERLAY_RES=com.android.settings:string/config_package_installer_package_name
-BACKUP_DIR="$D/stock-backup"
+# Keep the stock backup outside $D (/data/local/tmp/modavd-installerx) so a host-side timeout cleanup of $D cannot
+# delete a backup while this script is still rolling back.
+BACKUP_DIR="$R/data/local/tmp/modavd-installerx-backup"
 BACKED_UP=""
 
 result() { echo "RESULT $1"; exit "${2:-0}"; }
@@ -35,6 +37,16 @@ dir_has_apk() {
 
 native_present() {
   dir_has_apk "$R/system/priv-app/GooglePackageInstaller" || dir_has_apk "$R/system/priv-app/PackageInstaller"
+}
+
+count_installer_apks() {
+  n=0
+  for d in "$R/system/priv-app/GooglePackageInstaller" "$R/system/priv-app/PackageInstaller" "$R$APK_DIR"; do
+    for f in "$d"/*.apk; do
+      [ -f "$f" ] && n=$((n + 1))
+    done
+  done
+  echo "$n"
 }
 
 read_want() {
@@ -70,8 +82,8 @@ stage_copy() {
   return 0
 }
 
-# Back up any stock PackageInstaller directory containing an APK into $BACKUP_DIR (under $D, outside /system so
-# Android never scans it) and record each APK's SHA-256 before modifying /system/priv-app.
+# Back up any stock PackageInstaller directory containing an APK into $BACKUP_DIR (under /data/local/tmp, outside
+# /system so Android never scans it) and record each APK's SHA-256 before modifying /system/priv-app.
 backup_stock() {
   rm -rf "$BACKUP_DIR" 2>/dev/null
   mkdir -p "$BACKUP_DIR" || return 1
@@ -95,25 +107,34 @@ backup_stock() {
   return 0
 }
 
+# Restore only missing or hash-mismatched files from $src into $dst. Files (including .apk) are restored before
+# subdirectories (like oat/), and recursive calls run in a subshell so POSIX sh globals (src/dst/item/base) are not
+# clobbered.
 restore_dir() {
   src=$1
   dst=$2
-  mkdir -p "$dst" || return 1
-  chown 0:0 "$dst" || return 1
-  chmod 755 "$dst" || return 1
-  chcon u:object_r:system_file:s0 "$dst" || return 1
+  if [ ! -d "$dst" ]; then
+    mkdir -p "$dst" || return 1
+    chown 0:0 "$dst" || return 1
+    chmod 755 "$dst" || return 1
+    chcon u:object_r:system_file:s0 "$dst" || return 1
+  fi
   for item in "$src"/*; do
-    [ -e "$item" ] || continue
+    [ -f "$item" ] || continue
     base=${item##*/}
-    if [ -d "$item" ]; then
-      restore_dir "$item" "$dst/$base" || return 1
-    elif [ -f "$item" ]; then
-      cp "$item" "$dst/$base.restore" || return 1
-      chown 0:0 "$dst/$base.restore" || return 1
-      chmod 644 "$dst/$base.restore" || return 1
-      chcon u:object_r:system_file:s0 "$dst/$base.restore" || return 1
-      mv "$dst/$base.restore" "$dst/$base" || { rm -f "$dst/$base.restore" 2>/dev/null; return 1; }
+    if [ -f "$dst/$base" ] && [ "$(sum "$dst/$base")" = "$(sum "$item")" ]; then
+      continue
     fi
+    cp "$item" "$dst/$base.restore" || return 1
+    chown 0:0 "$dst/$base.restore" || return 1
+    chmod 644 "$dst/$base.restore" || return 1
+    chcon u:object_r:system_file:s0 "$dst/$base.restore" || return 1
+    mv "$dst/$base.restore" "$dst/$base" || { rm -f "$dst/$base.restore" 2>/dev/null; return 1; }
+  done
+  for item in "$src"/*; do
+    [ -d "$item" ] || continue
+    base=${item##*/}
+    ( restore_dir "$item" "$dst/$base" ) || return 1
   done
   return 0
 }
@@ -131,16 +152,14 @@ verify_stock_backup() {
   return 0
 }
 
-# Restore the backed-up stock installer(s) and only remove InstallerXRevived after verifying every backed-up stock APK
-# is intact on disk. If restoring fails and InstallerXRevived is already verified in place, keep InstallerXRevived so
-# the system never ends up with zero installers.
+# Best-effort restore of backed-up stock installer(s); whether to remove InstallerXRevived depends strictly on whether
+# every backed-up stock APK is verified intact on disk (verify_stock_backup), never on auxiliary files like oat/.
 rollback_to_stock() {
   [ -n "$BACKED_UP" ] || return 1
-  restored=1
   for name in $BACKED_UP; do
-    restore_dir "$BACKUP_DIR/$name" "$R/system/priv-app/$name" || restored=0
+    ( restore_dir "$BACKUP_DIR/$name" "$R/system/priv-app/$name" ) || true
   done
-  if [ "$restored" = 1 ] && verify_stock_backup; then
+  if verify_stock_backup; then
     if ! rm -rf "$R$APK_DIR" "$R$XML_DST" || [ -e "$R$APK_DST" ]; then
       echo "rollback remove InstallerX failed"
       return 1
@@ -149,6 +168,18 @@ rollback_to_stock() {
     return 0
   fi
   return 1
+}
+
+fail_after_write() {
+  rollback_to_stock || true
+  rm -rf "$BACKUP_DIR" 2>/dev/null
+  sync
+  cnt=$(count_installer_apks)
+  if [ "$cnt" -ne 1 ]; then
+    echo "unsafe installer apk count after rollback: $cnt"
+    result unsafe 1
+  fi
+  result failed 1
 }
 
 case "$ACT" in
@@ -209,23 +240,17 @@ install)
   if ! mv "$R$XML_DST.new" "$R$XML_DST" || ! mv "$R$APK_DST.new" "$R$APK_DST"; then
     rm -f "$R$APK_DST.new" "$R$XML_DST.new" 2>/dev/null
     echo "atomic rename failed"
-    rollback_to_stock
-    rm -rf "$BACKUP_DIR" 2>/dev/null
-    result failed 1
+    fail_after_write
   fi
   # Only remove stock installers after both new files are verified and synced so a partial failure never leaves zero installers.
   if [ "$(sum "$R$APK_DST")" != "$WANT_APK" ] || [ "$(sum "$R$XML_DST")" != "$WANT_XML" ]; then
     echo "post-move hash check failed"
-    rollback_to_stock
-    rm -rf "$BACKUP_DIR" 2>/dev/null
-    result failed 1
+    fail_after_write
   fi
   sync
   if ! rm -rf "$R/system/priv-app/GooglePackageInstaller" "$R/system/priv-app/PackageInstaller" || native_present; then
     echo "remove stock installer failed"
-    rollback_to_stock
-    rm -rf "$BACKUP_DIR" 2>/dev/null
-    result failed 1
+    fail_after_write
   fi
   rm -rf "$BACKUP_DIR" 2>/dev/null
   sync

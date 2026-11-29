@@ -359,6 +359,7 @@
   "实例 %d 已登记到默认的 adb server（端口 %d），那边是 emulator-%d": "Instance %d is registered with the default adb server (port %d) as emulator-%d",
   "实例 %d 已装好执行桥": "Instance %d: execution bridge installed",
   "实例 %d 应用安装器: %s 通知权限已就位": "Instance %d app installer: %s notification permission granted",
+  "实例 %d 应用安装器回滚后状态异常，跳过本次冷启动: %v；%s": "Instance %d: package installer state is unsafe after rollback, skipping this cold start: %v; %s",
   "实例 %d 应用安装器开机收尾未完成: %s": "Instance %d: post-boot setup for the app installer did not finish: %s",
   "实例 %d 建新日志前清理旧日志 %d 份，释放 %.1f MB（%s）": "Instance %d: before creating a new log, cleaned up %d old logs, freeing %.1f MB (%s)",
   "实例 %d 开启截图共享内存失败: %v": "Instance %d: failed to enable screenshot shared memory: %v",

@@ -130,3 +130,66 @@ func TestUpdateBridgeWithInstallerX(t *testing.T) {
 		t.Fatalf("combined update: bridgeRuns=%d ixInstalls=%d restarts=%d, want 1/1/1", bridgeRuns, ixInstalls, restarts)
 	}
 }
+
+func TestInstallAndUpdateBridgeSkipRestartOnInstallerXUnsafe(t *testing.T) {
+	m, i := opsTestInstance(t)
+	copyTestExe(t, m.Root.AdbExe())
+	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	t.Setenv(fakeAdbEnv, "client")
+	t.Setenv(fakeAdbLogEnv, filepath.Join(testutil.TempDir(t), "adb.log"))
+	t.Setenv(fakeAdbForegroundEnv, "top: topResumedActivity=null\nhome: de.jrpie.android.launcher/de.jrpie.android.launcher.ui.HomeActivity")
+	if err := writeBridgeMarker(m.Root, i); err != nil {
+		t.Fatal(err)
+	}
+
+	origStart, origGuest, origScript, origBridgeOutdated := bridgeStart, bridgeGuest, bridgeScript, bridgeOutdatedHook
+	origOutdated, origInstall := installerXOutdatedHook, installerXInstallHook
+	t.Cleanup(func() {
+		bridgeStart, bridgeGuest, bridgeScript, bridgeOutdatedHook = origStart, origGuest, origScript, origBridgeOutdated
+		installerXOutdatedHook, installerXInstallHook = origOutdated, origInstall
+	})
+
+	ctx := context.Background()
+	restarts := 0
+	bridgeStart = func(_ *Manager, _ context.Context, _ int, _ StartOptions) (*StartResult, error) {
+		restarts++
+		return &StartResult{Launched: true}, nil
+	}
+	bridgeScript = func(*Manager, context.Context, int, string, bool) (bridgeRun, error) {
+		return bridgeRun{Code: 0, Last: "installed"}, nil
+	}
+	installerXInstallHook = func(*Manager, context.Context, int) (bool, error) {
+		return false, errors.Join(errInstallerXUnsafe, errors.New("unsafe installer apk count after rollback: 2"))
+	}
+
+	// 1) New instance path (installBridge): must skip cold boot and report recovery advice.
+	bridgeGuest = func(*Manager, context.Context, int) string { return "libndk_translation.so" }
+	res, err := m.installBridge(ctx, i, StartOptions{}, &StartResult{Launched: true})
+	if err != nil {
+		t.Fatalf("installBridge on unsafe: %v", err)
+	}
+	if restarts != 0 {
+		t.Fatalf("installBridge must not cold boot on unsafe state, restarts=%d", restarts)
+	}
+	joined := strings.Join(res.Warnings, "\n")
+	if !strings.Contains(joined, "状态异常") || !strings.Contains(joined, "modavd bridge") {
+		t.Fatalf("installBridge missing unsafe recovery advice in warnings: %q", joined)
+	}
+
+	// 2) Upgrade path (updateBridgeLocked), even with bridgeStale=true: must skip cold boot and report recovery advice.
+	restarts = 0
+	bridgeGuest = func(*Manager, context.Context, int) string { return bridgeProp }
+	bridgeOutdatedHook = func(*Manager, context.Context, int) bool { return true }
+	installerXOutdatedHook = func(*Manager, context.Context, int) bool { return true }
+	res, err = m.updateBridgeLocked(ctx, i, StartOptions{}, &StartResult{Launched: true})
+	if err != nil {
+		t.Fatalf("updateBridgeLocked on unsafe: %v", err)
+	}
+	if restarts != 0 {
+		t.Fatalf("updateBridgeLocked must not cold boot on unsafe state, restarts=%d", restarts)
+	}
+	joined = strings.Join(res.Warnings, "\n")
+	if !strings.Contains(joined, "状态异常") || !strings.Contains(joined, "modavd bridge") {
+		t.Fatalf("updateBridgeLocked missing unsafe recovery advice in warnings: %q", joined)
+	}
+}

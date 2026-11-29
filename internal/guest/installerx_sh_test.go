@@ -51,6 +51,7 @@ func newIXGuest(t *testing.T) *ixGuest {
 		}
 	}
 	g.write(g.root+"/system/priv-app/GooglePackageInstaller/GooglePackageInstaller.apk", "stock")
+	g.write(g.root+"/system/priv-app/GooglePackageInstaller/oat/x86_64/GooglePackageInstaller.odex", "stock-odex")
 	stub := func(name, body string) {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -78,25 +79,38 @@ fi`)
 f=$(cat "$MODAVD_IX_ROOT/chcon.fail" 2>/dev/null)
 if [ -n "$f" ]; then case "$1" in *"$f"*) exit 1 ;; esac; fi
 exit 0`)
+	stub("cp", `real_cp=/bin/cp
+[ -x "$real_cp" ] || real_cp=/usr/bin/cp
+if [ -f "$MODAVD_IX_ROOT/cp.fail" ]; then
+  while IFS= read -r pat || [ -n "$pat" ]; do
+    [ -n "$pat" ] || continue
+    for a in "$@"; do
+      case "$a" in *"$pat"*) exit 1 ;; esac
+    done
+  done < "$MODAVD_IX_ROOT/cp.fail"
+fi
+exec "$real_cp" "$@"`)
 	stub("rm", `real_rm=/bin/rm
 [ -x "$real_rm" ] || real_rm=/usr/bin/rm
 fp=$(cat "$MODAVD_IX_ROOT/rm.partial" 2>/dev/null)
 if [ -n "$fp" ]; then
   for a in "$@"; do
     case "$a" in *"$fp"*)
-      # Simulate partial deletion: remove the stock APK inside the directory, leave the directory behind, then fail.
+      # Simulate partial deletion: remove the stock APK and oat/ inside the directory, leave the directory behind, then fail.
       if [ -d "$a" ]; then
-        "$real_rm" -f "$a"/*.apk 2>/dev/null
+        "$real_rm" -rf "$a"/*.apk "$a"/oat "$a"/a_dir 2>/dev/null
       fi
       exit 1
     ;; esac
   done
 fi
-f=$(cat "$MODAVD_IX_ROOT/rm.fail" 2>/dev/null)
-if [ -n "$f" ]; then
-  for a in "$@"; do
-    case "$a" in *"$f"*) exit 1 ;; esac
-  done
+if [ -f "$MODAVD_IX_ROOT/rm.fail" ]; then
+  while IFS= read -r pat || [ -n "$pat" ]; do
+    [ -n "$pat" ] || continue
+    for a in "$@"; do
+      case "$a" in *"$pat"*) exit 1 ;; esac
+    done
+  done < "$MODAVD_IX_ROOT/rm.fail"
 fi
 exec "$real_rm" "$@"`)
 	for _, name := range []string{"remount", "chown", "sync"} {
@@ -297,8 +311,86 @@ func TestInstallerXScriptRestoresStockOnPartialStockDelete(t *testing.T) {
 	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml")); !os.IsNotExist(err) {
 		t.Fatalf("privapp xml must be rolled back after stock is restored, err=%v", err)
 	}
-	if _, err := os.Stat(filepath.FromSlash(g.dir + "/stock-backup")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/data/local/tmp/modavd-installerx-backup")); !os.IsNotExist(err) {
 		t.Fatalf("stock backup should be cleaned up, err=%v", err)
+	}
+	gotOdex, err := os.ReadFile(filepath.FromSlash(g.root + "/system/priv-app/GooglePackageInstaller/oat/x86_64/GooglePackageInstaller.odex"))
+	if err != nil || string(gotOdex) != "stock-odex" {
+		t.Fatalf("restored oat odex content=%q err=%v", string(gotOdex), err)
+	}
+}
+
+func TestInstallerXScriptRollbackSkipsIntactStockWhenRestoreFails(t *testing.T) {
+	// Stock was never deleted (rm failed immediately), and upper-layer writes during rollback fail (cp/chcon fail):
+	// restore_dir must skip already-intact files, verify_stock_backup passes, InstallerX is removed -> 1 installer left.
+	g := newIXGuest(t)
+	g.stage("apk-v1", "<permissions/>")
+	g.write(g.root+"/rm.fail", "GooglePackageInstaller\n")
+	g.write(g.root+"/cp.fail", ".restore\n")
+	g.write(g.root+"/chcon.fail", "GooglePackageInstaller")
+
+	out, code := g.run("install")
+	if code == 0 || !strings.Contains(out, "RESULT failed") {
+		t.Fatalf("expected RESULT failed: code=%d out=%q", code, out)
+	}
+	assertSingleSystemInstaller(t, g.root, "GooglePackageInstaller/GooglePackageInstaller.apk", "stock")
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/priv-app/InstallerXRevived")); !os.IsNotExist(err) {
+		t.Fatalf("InstallerXRevived must be removed when stock is intact, err=%v", err)
+	}
+}
+
+func TestInstallerXScriptRollbackKeepsOneWhenOatRestoreFails(t *testing.T) {
+	// Partial delete removes both stock APK and oat/; restoring oat/ fails while APK succeeds -> InstallerX must still
+	// be removed because stock APK is intact, leaving exactly 1 installer instead of 2.
+	g := newIXGuest(t)
+	g.stage("apk-v1", "<permissions/>")
+	g.write(g.root+"/rm.partial", "GooglePackageInstaller")
+	g.write(g.root+"/cp.fail", "/oat/\n")
+
+	out, code := g.run("install")
+	if code == 0 || !strings.Contains(out, "RESULT failed") {
+		t.Fatalf("expected RESULT failed when oat restore fails: code=%d out=%q", code, out)
+	}
+	assertSingleSystemInstaller(t, g.root, "GooglePackageInstaller/GooglePackageInstaller.apk", "stock")
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/priv-app/InstallerXRevived")); !os.IsNotExist(err) {
+		t.Fatalf("InstallerXRevived must be removed once stock APK is verified, err=%v", err)
+	}
+}
+
+func TestInstallerXScriptReportsUnsafeWhenBothInstallersRemain(t *testing.T) {
+	// Both stock removal and rollback removal of InstallerX fail -> 2 installer APKs remain -> must emit RESULT unsafe.
+	g := newIXGuest(t)
+	g.stage("apk-v1", "<permissions/>")
+	g.write(g.root+"/rm.fail", "GooglePackageInstaller\nInstallerXRevived\n")
+
+	out, code := g.run("install")
+	if code == 0 || !strings.Contains(out, "RESULT unsafe") {
+		t.Fatalf("expected RESULT unsafe when 2 installers remain: code=%d out=%q", code, out)
+	}
+}
+
+func TestInstallerXScriptRestoreDirSubshellScoping(t *testing.T) {
+	// Subdirectory a_dir sorts before sibling file z_after.apk: recursive restore_dir must run in a subshell so
+	// parent src/dst variables are not clobbered and both files land in their original locations.
+	g := newIXGuest(t)
+	g.write(g.root+"/system/priv-app/GooglePackageInstaller/a_dir/sub.odex", "sub-data")
+	g.write(g.root+"/system/priv-app/GooglePackageInstaller/z_after.apk", "extra-apk")
+	g.stage("apk-v1", "<permissions/>")
+	g.write(g.root+"/rm.partial", "GooglePackageInstaller")
+
+	out, code := g.run("install")
+	if code == 0 || !strings.Contains(out, "RESULT failed") && !strings.Contains(out, "RESULT unsafe") {
+		t.Fatalf("expected failure: code=%d out=%q", code, out)
+	}
+	for rel, want := range map[string]string{
+		"/system/priv-app/GooglePackageInstaller/GooglePackageInstaller.apk": "stock",
+		"/system/priv-app/GooglePackageInstaller/a_dir/sub.odex":             "sub-data",
+		"/system/priv-app/GooglePackageInstaller/z_after.apk":                "extra-apk",
+	} {
+		got, err := os.ReadFile(filepath.FromSlash(g.root + rel))
+		if err != nil || string(got) != want {
+			t.Fatalf("restored %s = %q err=%v, want %q", rel, string(got), err, want)
+		}
 	}
 }
 
