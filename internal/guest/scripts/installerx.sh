@@ -17,21 +17,24 @@ APK_DST=$APK_DIR/InstallerXRevived.apk
 XML_DIR=/system/etc/permissions
 XML_DST=$XML_DIR/privapp-permissions-com.rosan.installer.x.revived.xml
 NOTIFIED_MARKER=/data/local/tmp/modavd-installerx.notified
+OVERLAY_NAME=ModAVDInstallerX
+OVERLAY_ID="com.android.shell:$OVERLAY_NAME"
+OVERLAY_RES=com.android.settings:string/config_package_installer_package_name
 BACKUP_DIR="$D/stock-backup"
 BACKED_UP=""
 
 result() { echo "RESULT $1"; exit "${2:-0}"; }
 sum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
-native_present() {
-  [ -e "$R/system/priv-app/GooglePackageInstaller" ] || [ -e "$R/system/priv-app/PackageInstaller" ]
-}
-
 dir_has_apk() {
   for f in "$1"/*.apk; do
     [ -f "$f" ] && return 0
   done
   return 1
+}
+
+native_present() {
+  dir_has_apk "$R/system/priv-app/GooglePackageInstaller" || dir_has_apk "$R/system/priv-app/PackageInstaller"
 }
 
 read_want() {
@@ -138,7 +141,10 @@ rollback_to_stock() {
     restore_dir "$BACKUP_DIR/$name" "$R/system/priv-app/$name" || restored=0
   done
   if [ "$restored" = 1 ] && verify_stock_backup; then
-    rm -rf "$R$APK_DIR" "$R$XML_DST" 2>/dev/null
+    if ! rm -rf "$R$APK_DIR" "$R$XML_DST" || [ -e "$R$APK_DST" ]; then
+      echo "rollback remove InstallerX failed"
+      return 1
+    fi
     sync
     return 0
   fi
@@ -207,13 +213,14 @@ install)
     rm -rf "$BACKUP_DIR" 2>/dev/null
     result failed 1
   fi
-  # Only remove stock installers after both new files are verified in place so a partial failure never leaves zero installers.
+  # Only remove stock installers after both new files are verified and synced so a partial failure never leaves zero installers.
   if [ "$(sum "$R$APK_DST")" != "$WANT_APK" ] || [ "$(sum "$R$XML_DST")" != "$WANT_XML" ]; then
     echo "post-move hash check failed"
     rollback_to_stock
     rm -rf "$BACKUP_DIR" 2>/dev/null
     result failed 1
   fi
+  sync
   if ! rm -rf "$R/system/priv-app/GooglePackageInstaller" "$R/system/priv-app/PackageInstaller" || native_present; then
     echo "remove stock installer failed"
     rollback_to_stock
@@ -227,6 +234,14 @@ install)
 postboot)
   p=$(pm path "$PKG" 2>/dev/null | tr -d '\r' | head -1)
   [ "$p" = "package:$APK_DST" ] || result absent 0
+  # Protect InstallerX from being disabled in Android Settings (disabling the sole system installer causes
+  # PackageManagerService.getRequiredInstallerLPr to crash system_server on the next cold boot). Shell-fabricated
+  # overlays do not persist across reboot, so apply this idempotently on every boot.
+  cur=$(cmd overlay lookup com.android.settings "$OVERLAY_RES" 2>/dev/null | tr -d '\r' | head -1)
+  if [ "$cur" != "$PKG" ]; then
+    cmd overlay fabricate --target com.android.settings --name "$OVERLAY_NAME" "$OVERLAY_RES" string "$PKG" >/dev/null 2>&1 || true
+    cmd overlay enable "$OVERLAY_ID" >/dev/null 2>&1 || true
+  fi
   if [ -e "$R$NOTIFIED_MARKER" ]; then
     result marked 0
   fi

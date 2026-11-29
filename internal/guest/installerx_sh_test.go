@@ -64,6 +64,16 @@ path) if [ -f "$MODAVD_IX_ROOT/pm.path" ]; then
         echo package:/system/priv-app/InstallerXRevived/InstallerXRevived.apk
       fi ;;
 esac`)
+	stub("cmd", `echo "$*" >> "$MODAVD_IX_ROOT/cmd.log"
+if [ "$1" = overlay ] && [ "$2" = lookup ]; then
+  if [ -f "$MODAVD_IX_ROOT/overlay.val" ]; then
+    cat "$MODAVD_IX_ROOT/overlay.val"
+  else
+    echo com.android.packageinstaller
+  fi
+elif [ "$1" = overlay ] && [ "$2" = enable ]; then
+  echo com.rosan.installer.x.revived > "$MODAVD_IX_ROOT/overlay.val"
+fi`)
 	stub("chcon", `shift
 f=$(cat "$MODAVD_IX_ROOT/chcon.fail" 2>/dev/null)
 if [ -n "$f" ]; then case "$1" in *"$f"*) exit 1 ;; esac; fi
@@ -183,7 +193,7 @@ func TestInstallerXScriptInstallAndIdempotent(t *testing.T) {
 		t.Fatalf("upgraded apk content=%q err=%v", string(got), err)
 	}
 
-	// Postboot grants notification permission once without hiding the launcher icon.
+	// Postboot applies Settings Disable-button overlay and grants notification permission once without hiding launcher icon.
 	out, code = g.run("postboot")
 	if code != 0 || !strings.Contains(out, "RESULT ok") {
 		t.Fatalf("postboot: code=%d out=%q", code, out)
@@ -198,11 +208,20 @@ func TestInstallerXScriptInstallAndIdempotent(t *testing.T) {
 	if strings.Contains(string(pmLog), "LauncherAlias") {
 		t.Fatalf("postboot should not disable LauncherAlias: %s", pmLog)
 	}
+	cmdLog, err := os.ReadFile(filepath.FromSlash(g.root + "/cmd.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cmdLog), "overlay fabricate --target com.android.settings --name ModAVDInstallerX com.android.settings:string/config_package_installer_package_name string com.rosan.installer.x.revived") ||
+		!strings.Contains(string(cmdLog), "overlay enable com.android.shell:ModAVDInstallerX") {
+		t.Fatalf("cmd.log missing Settings overlay protection: %s", cmdLog)
+	}
 	if _, err := os.Stat(filepath.FromSlash(g.root + "/data/local/tmp/modavd-installerx.notified")); err != nil {
 		t.Fatalf("postboot marker missing: %v", err)
 	}
 
-	// Second postboot sees the marker and does not re-grant (respecting user revocation).
+	// Simulate reboot clearing shell-fabricated overlay: second postboot re-applies overlay, skips pm grant.
+	_ = os.Remove(filepath.FromSlash(g.root + "/overlay.val"))
 	out, code = g.run("postboot")
 	if code != 0 || !strings.Contains(out, "RESULT marked") {
 		t.Fatalf("second postboot should be marked: code=%d out=%q", code, out)
@@ -213,6 +232,13 @@ func TestInstallerXScriptInstallAndIdempotent(t *testing.T) {
 	}
 	if strings.Count(string(pmLog), "grant com.rosan.installer.x.revived android.permission.POST_NOTIFICATIONS") != 1 {
 		t.Fatalf("second postboot must not re-grant: %s", pmLog)
+	}
+	cmdLog, err = os.ReadFile(filepath.FromSlash(g.root + "/cmd.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(cmdLog), "overlay enable com.android.shell:ModAVDInstallerX") != 2 {
+		t.Fatalf("second postboot should re-apply Settings overlay after reboot: %s", cmdLog)
 	}
 }
 
@@ -227,6 +253,10 @@ func TestInstallerXScriptPostBootIgnoresUserInstalledCopy(t *testing.T) {
 	pmLog, _ := os.ReadFile(filepath.FromSlash(g.root + "/pm.log"))
 	if strings.Contains(string(pmLog), "grant ") {
 		t.Fatalf("must not grant permission to user-installed /data/app copy: %s", pmLog)
+	}
+	cmdLog, _ := os.ReadFile(filepath.FromSlash(g.root + "/cmd.log"))
+	if strings.Contains(string(cmdLog), "overlay fabricate") {
+		t.Fatalf("must not fabricate overlay for user-installed /data/app copy: %s", cmdLog)
 	}
 	if _, err := os.Stat(filepath.FromSlash(g.root + "/data/local/tmp/modavd-installerx.notified")); !os.IsNotExist(err) {
 		t.Fatalf("marker should not be created for user-installed copy, err=%v", err)

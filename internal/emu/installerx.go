@@ -38,12 +38,11 @@ const (
 	// modavd-manifest.json is missing or predates components/installerx-revived.apk.
 	installerXPinnedSHA256 = "fe7ac4737885a0426042222e27ed0a637e481e72c742ebe09142fd51448ae85b"
 
-	installerXGuestDir       = "/data/local/tmp/modavd-installerx"
-	installerXNotifiedMarker = "/data/local/tmp/modavd-installerx.notified"
-	installerXApkTarget      = "/system/priv-app/InstallerXRevived/InstallerXRevived.apk"
-	installerXXmlTarget      = "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml"
-	installerXPushTimeout    = 2 * time.Minute
-	installerXScriptTimeout  = 2 * time.Minute
+	installerXGuestDir      = "/data/local/tmp/modavd-installerx"
+	installerXApkTarget     = "/system/priv-app/InstallerXRevived/InstallerXRevived.apk"
+	installerXXmlTarget     = "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml"
+	installerXPushTimeout   = 2 * time.Minute
+	installerXScriptTimeout = 2 * time.Minute
 )
 
 // installerXPermissionsXML is the exact API 34 privileged-permission allowlist verified on Android 14 with
@@ -60,19 +59,11 @@ const installerXPermissionsXML = `<?xml version="1.0" encoding="utf-8"?>
 </permissions>
 `
 
-// installerXProbeScript reads the installed APK hash, XML hash and whether a stock PackageInstaller is still present.
+// installerXProbeScript reads the installed APK hash, XML hash and whether any stock PackageInstaller APK is still
+// present (matching dir_has_apk in installerx.sh so an empty leftover directory does not falsely count as an installer).
 const installerXProbeScript = `s1=$(sha256sum ` + installerXApkTarget + ` 2>/dev/null); echo "apk=${s1%% *}"; ` +
 	`s2=$(sha256sum ` + installerXXmlTarget + ` 2>/dev/null); echo "xml=${s2%% *}"; ` +
-	`if [ -e /system/priv-app/GooglePackageInstaller ] || [ -e /system/priv-app/PackageInstaller ]; then echo native=1; else echo native=0; fi`
-
-// installerXPostBootScript grants POST_NOTIFICATIONS once for ModAVD's system-installed InstallerX-Revived, leaving
-// its launcher icon visible by default, ignoring user-installed /data/app copies, and respecting later user revocation
-// via installerXNotifiedMarker.
-const installerXPostBootScript = `p=$(pm path ` + installerXPackage + ` 2>/dev/null | tr -d '\r' | head -1); ` +
-	`[ "$p" = "package:` + installerXApkTarget + `" ] || { echo absent; exit 0; }; ` +
-	`[ -e ` + installerXNotifiedMarker + ` ] && { echo marked; exit 0; }; ` +
-	`pm grant ` + installerXPackage + ` android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || { echo failed; exit 1; }; ` +
-	`touch ` + installerXNotifiedMarker + ` 2>/dev/null && sync; echo ok`
+	`n=0; for f in /system/priv-app/GooglePackageInstaller/*.apk /system/priv-app/PackageInstaller/*.apk; do [ -f "$f" ] && n=1; done; echo "native=$n"`
 
 // Hooks for tests (without a running emulator).
 var (
@@ -300,15 +291,24 @@ func (m *Manager) installGuestInstaller(ctx context.Context, i int) (bool, error
 	}
 }
 
-// setupGuestInstaller idempotently grants POST_NOTIFICATIONS once InstallerX-Revived is running in the guest, keeping
-// its launcher icon visible by default. Best effort: never fails boot.
+// setupGuestInstaller runs installerx.sh postboot on bridged instances: on every boot it applies a fabricated Settings
+// overlay so the system "Disable" button cannot disable the sole system installer (preventing a cold-boot crash), and
+// once per instance it grants POST_NOTIFICATIONS while leaving launcher icon visibility to the user. Best effort: never
+// fails boot.
 func (m *Manager) setupGuestInstaller(ctx context.Context, i int) {
-	res := m.su(ctx, i, installerXPostBootScript, 0)
+	if !regularFile(bridgeMarker(m.Root, i)) {
+		return
+	}
+	remote, ok := m.pushGuestScript(ctx, i, guest.InstallerX)
+	if !ok {
+		return
+	}
+	res := m.su(ctx, i, "sh "+remote+" postboot", 0)
 	if res.Code != 0 {
 		m.Log.Debugf("实例 %d 应用安装器开机收尾未完成: %s", i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 		return
 	}
-	if lastNonEmptyLine(res.Out) == "ok" {
+	if parseInstallerXResult(res.Out) == "ok" {
 		m.Log.Debugf("实例 %d 应用安装器: %s 通知权限已就位", i, installerXPackage)
 	}
 }

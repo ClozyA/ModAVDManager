@@ -456,7 +456,7 @@ func (m *Manager) updateBridge(ctx context.Context, i int, opt StartOptions, res
 
 func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOptions,
 	res *StartResult) (*StartResult, error) {
-	bridgeStale := m.bridgeOutdated(ctx, i)
+	bridgeStale := bridgeOutdatedHook(m, ctx, i)
 	installerStale := installerXOutdatedHook(m, ctx, i)
 	if !bridgeStale && !installerStale {
 		return res, nil
@@ -481,7 +481,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 			opt.Progress(Progress{Step: "bridge", Message: fmt.Sprintf("实例 %d 更新 arm64 执行桥", i), Done: 0,
 				Total: progressTotal})
 		}
-		run, err := mm.runBridgeScript(ctx, i, "install", false)
+		run, err := bridgeScript(mm, ctx, i, "install", false)
 		logFile = run.LogFile
 		switch {
 		case err != nil && errs.As(err).Code == errs.Canceled:
@@ -516,7 +516,7 @@ func (m *Manager) updateBridgeLocked(ctx context.Context, i int, opt StartOption
 		r2.Warnings = append(res.Warnings, r2.Warnings...)
 		res = r2
 		if bridgeStale {
-			if mm.bridgeOutdated(ctx, i) {
+			if bridgeOutdatedHook(mm, ctx, i) {
 				mm.Log.Warnf("实例 %d 更新执行桥后冷启动，客体里的文件还是旧的；日志 %s", i, logFile)
 			} else {
 				mm.Log.Infof("实例 %d 的执行桥已更新", i)
@@ -589,10 +589,11 @@ type BridgeResult struct {
 // Hooks for the tests (Bridge without an emulator): how Bridge finds the instance's qemu at first, starts it (in
 // bridgeRestart too), reads the guest's native bridge and runs the script.
 var (
-	bridgeFindQemu = (*Manager).findQemu
-	bridgeStart    func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error)
-	bridgeGuest    = (*Manager).guestBridge
-	bridgeScript   = (*Manager).runBridgeScript
+	bridgeFindQemu     = (*Manager).findQemu
+	bridgeStart        func(m *Manager, ctx context.Context, i int, opt StartOptions) (*StartResult, error)
+	bridgeGuest        = (*Manager).guestBridge
+	bridgeScript       = (*Manager).runBridgeScript
+	bridgeOutdatedHook = (*Manager).bridgeOutdated
 )
 
 // bridgeStart is set here: Start reaches bridgeRestart (the bridge step of a boot), so an initializer would be an

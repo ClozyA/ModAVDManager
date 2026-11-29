@@ -273,4 +273,10 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 	if got := parseInstallerXResult("copying...\nRESULT installed\n"); got != "installed" {
 		t.Fatalf("parseInstallerXResult = %q", got)
 	}
+	if strings.Contains(installerXProbeScript, "'") {
+		t.Fatalf("installerXProbeScript must not contain single quotes: %s", installerXProbeScript)
+	}
+	if !strings.Contains(installerXProbeScript, "GooglePackageInstaller/*.apk") || !strings.Contains(installerXProbeScript, "PackageInstaller/*.apk") {
+		t.Fatalf("installerXProbeScript must check stock .apk files, not bare directories: %s", installerXProbeScript)
+	}
 }
