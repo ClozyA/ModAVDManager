@@ -238,6 +238,20 @@ test('the block says what enabling risks and the way back, and names no module',
   assert.ok(text.includes(D.KSU_RISK));
 });
 
+test('the block says the known shutdown issue and links it', async () => {
+  const { b } = await ksuBlock(KSU.download);
+  const text = b.el.textContent;
+  assert.match(text, /已知问题/);
+  assert.match(text, /每次关机会多等几秒/);
+  assert.match(text, /磁盘检查/);
+  assert.match(text, /ModAVD\/ModAVD#309/);
+  assert.doesNotMatch(text, /\{issue\}|不会丢/);
+  const link = all(b.el).find(x => x.tagName === 'A' && x.getAttribute('href') === 'https://github.com/ModAVD/ModAVD/issues/309');
+  assert.ok(link, 'a link to the issue');
+  assert.equal(link.textContent, 'ModAVD/ModAVD#309');
+  assert.equal(link.getAttribute('target'), '_blank');
+});
+
 test('下载 KernelSU 组件 can be clicked only when the official module can be downloaded', async () => {
   const off = await ksuBlock(KSU.ready);
   assert.equal(off.b.download.disabled, true);
@@ -257,7 +271,7 @@ async function kernelsu(ksu) {
     'api.js': { api: { get: async () => ({ modules: [] }) } },
     'ui.js': dialogs(r),
     'format.js': { quoted: (inst, i) => `「实例 ${i}」` },
-    'diagnostics.js': { loadDiagnostics: async () => { S.components = components(ksu); }, KSU_RISK: '风险说明（替身）' },
+    'diagnostics.js': { loadDiagnostics: async () => { S.components = components(ksu); }, ksuRiskNote: () => h('div', { text: '风险说明（替身）' }) },
     'panels.js': { openCheck: o => r.checks.push(o) },
     'actions.js': { ksuInstall: (i, onErr) => r.posts.push(['install', i, onErr]), ksuUninstall: (i, purge) => r.posts.push(['uninstall', i, purge]) },
   });
@@ -273,6 +287,7 @@ test('启用 asks with the risks and the way back; 移除 does not repeat them',
   const body = k.dialogs[0].options.body.textContent;
   assert.match(body, /风险说明（替身）/);
   assert.match(body, /实验功能/);
+  assert.equal(k.dialogs[0].options.focus, '.dlg-foot .btn-ghost'); // not the issue link in the warning
   k.dialogs[0].options.onSubmit();
   assert.equal(k.posts[0][0], 'install');
   await k.open(3, 'uninstall');

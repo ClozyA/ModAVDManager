@@ -1,7 +1,7 @@
 // 补全组件: the license dialog (from 电脑检查's 组件 item, the banner and its retry), and 设置 → 组件与问题反馈:
 // component status, 收集问题信息, 复制配置信息. Everything runs as API jobs; closing a dialog does not stop them.
 
-import { t, comma, stop, gap, colon, paren, cap } from './i18n.js';
+import { t, tNode, comma, stop, gap, colon, paren, cap } from './i18n.js';
 import { h, icon, btn, setText, showError, attr } from './dom.js';
 import { S, update, subscribe, newestFirst } from './store.js';
 import { api } from './api.js';
@@ -130,6 +130,16 @@ export async function importKernelSU(files) {
 // kernelsu.js): games may notice the root, and the way back when the instance no longer boots (the instance's
 // 移除 KernelSU, or `modavd ksu <i> uninstall`: back to the stock ramdisk, apps and data kept).
 export const KSU_RISK = t('游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。');
+// The known issue said with it (ModAVD/ModAVD#309: with kernelsu.ko loaded, /data does not unmount in time at shutdown).
+export const KSU_KNOWN = t('已知问题：启用 KernelSU 的实例每次关机会多等几秒，下次开机会多做一遍磁盘检查；原因还在查，见 {issue}。');
+const KSU_ISSUE = 'https://github.com/ModAVD/ModAVD/issues/309';
+
+// The warning box with both, for this block and the question before 启用.
+export function ksuRiskNote() {
+  const issue = h('a', { href: KSU_ISSUE, target: '_blank', rel: 'noopener noreferrer', text: 'ModAVD/ModAVD#309' });
+  return h('div', { class: 'note-box tone-warn' }, icon('alert'),
+    h('span', {}, KSU_RISK, h('br'), tNode(KSU_KNOWN, { issue })));
+}
 
 export function ksuBox() {
   const b = { sig: null };
@@ -154,7 +164,7 @@ export function ksuBox() {
   b.err = h('div', { class: 'form-error', role: 'alert', hidden: true });
   b.choose = h('div', { class: 'diag-actions' }, b.download, b.own);
   b.note = h('p', { class: 'store-note' });
-  b.risk = h('div', { class: 'note-box tone-warn' }, icon('alert'), h('span', { text: KSU_RISK }));
+  b.risk = ksuRiskNote();
   b.links = h('ul');
   b.el = h('section', { class: 'store-box', 'aria-labelledby': 'ksu-box-t', tabindex: '-1' },
     h('div', { class: 'store-head' }, h('strong', { id: 'ksu-box-t', text: t('KernelSU 组件（实验）') }), h('span', { class: 'tag', text: t('可选') }), h('span', { class: 'spacer' }), b.pill),

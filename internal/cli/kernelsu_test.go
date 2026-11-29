@@ -84,7 +84,7 @@ func TestComponentsStatusAndImportKernelSU(t *testing.T) {
 		t.Fatalf("exit %d, kernelsu %v", res.code, data["kernelsu"])
 	}
 	res = h.run(t, nil, "components")
-	if !strings.Contains(res.stdout, "✗ KernelSU 未安装（可选") {
+	if !strings.Contains(res.stdout, "✗ KernelSU 未安装（可选") || !strings.Contains(res.stdout, "components fetch --kernelsu") {
 		t.Fatalf("human status missing KernelSU line: %s", res.stdout)
 	}
 
@@ -126,6 +126,21 @@ func TestKernelSUCommands(t *testing.T) {
 		if res.code != 0 {
 			t.Fatalf("args %v failed: exit %d stderr=%q stdout=%q", args, res.code, res.stderr, res.stdout)
 		}
+	}
+
+	// A successful install says the known shutdown issue (ModAVD/ModAVD#309); --json keeps its shape and warnings.
+	res := h.run(t, nil, "ksu", "2", "install")
+	if !strings.Contains(res.stdout, "实例 2 已启用 KernelSU") || !strings.Contains(res.stdout, "已知问题") ||
+		!strings.Contains(res.stdout, "issues/309") || strings.Contains(res.stdout, "警告") {
+		t.Fatalf("install output: %q", res.stdout)
+	}
+	if res := h.run(t, nil, "ksu", "2", "status"); strings.Contains(res.stdout, "已知问题") {
+		t.Fatalf("status should not repeat the known issue: %q", res.stdout)
+	}
+	res = h.run(t, nil, "ksu", "2", "install", "--json")
+	data := envelope(t, res.stdout)["data"].(map[string]any)
+	if w, ok := data["warnings"].([]any); !ok || len(w) != 0 || strings.Contains(res.stdout, "已知问题") {
+		t.Fatalf("install --json: %s", res.stdout)
 	}
 
 	// Bad usage checks
