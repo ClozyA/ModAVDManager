@@ -253,6 +253,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.AppProxy = appProxySummary(meta)
 		store := playStoreRecord(meta)
 		info.PlayStore, info.PlayStorePartial = store == playStoreInstalled, store == playStorePartial
+		info.KernelSU = kernelSURecord(meta)
 		info.GLES32 = gles32Record(meta)
 	}
 	info.BossKey = m.bossKeyOf(i)

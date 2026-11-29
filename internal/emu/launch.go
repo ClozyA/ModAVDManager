@@ -207,6 +207,9 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 		return nil, err
 	}
 	args = slices.Insert(args, slices.Index(args, "-qemu"), regionalArgs...)
+	if ksuArgs := m.kernelSULaunchArgs(i); len(ksuArgs) > 0 {
+		args = slices.Insert(args, slices.Index(args, "-qemu"), ksuArgs...)
+	}
 	m.pruneLogs(i)
 	logPath, err := emulatorLogPath(m.Root.LogsDir(), inst.Name)
 	if err != nil {

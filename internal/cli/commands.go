@@ -326,11 +326,11 @@ func init() {
 			run: runCollectInfo, human: humanCollectInfo,
 		},
 		{
-			name: "components", args: "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>…",
-			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店）",
+			name: "components", args: "[status] | source [auto|googledownloads_cn|tencent|google] | fetch [--accept-license] [--mirror ID] [--mirror-url URL] [--keep-downloads] [--play-store] | import-playstore <文件或文件夹>… | import-ksu <文件或文件夹>…",
+			summary:  "查看或补全 Google 组件（adb 和系统镜像，可选的 Google Play 商店和 KernelSU）",
 			details:  componentDetails,
 			flags:    fetchFlags,
-			posNames: []string{"status、source、fetch 或 import-playstore", "下载源或要导入的文件"}, maxPos: -1,
+			posNames: []string{"status、source、fetch、import-playstore 或 import-ksu", "下载源或要导入的文件"}, maxPos: -1,
 			final: true,
 			run:   runComponents, human: formatComponents,
 		},
@@ -366,6 +366,21 @@ func init() {
 			posNames: []string{"实例编号", "install、uninstall、status 或 gsfid"}, minPos: 2, maxPos: 2,
 			final: true,
 			run:   runPlayStore, human: humanPlayStore, exit: exitPlayStore,
+		},
+		{
+			name: "ksu", args: "<i> install|uninstall [--purge]|status|modules|module install <zip>… [--no-reboot]|module remove <id> [--no-reboot]",
+			summary: "装、卸、查看 KernelSU，一键导入或移除模块（如 ReZygisk、LSPosed）",
+			details: "KernelSU 的五个文件（kernelsu.ko、ksuinit、ksud、KernelSU.apk、meta-overlayfs.zip）要先用 components import-ksu 导入到根目录的 sdk\\kernelsu。" +
+				"install 会为该实例单独生成带 ksuinit 和 kernelsu.ko 的 ramdisk（不改全局系统镜像），冷启动装入 ksud、KernelSU Manager 和 meta-overlayfs，再冷启动一次使其生效。" +
+				"uninstall 移除实例的 KernelSU ramdisk 恢复原版启动（加 --purge 会同时清理 /data/adb 和管理器应用）。" +
+				"module install 支持一次导入多个 .zip 模块（如 ReZygisk 与 Vector/LSPosed），自动按依赖顺序刷入并冷启动一次生效；加 --no-reboot 可暂不重启。",
+			flags: []flagSpec{
+				{name: "purge", kind: kindBool, help: "uninstall 时同时清理实例内 /data/adb 和 KernelSU Manager"},
+				{name: "no-reboot", kind: kindBool, help: "module install / remove 后暂不冷启动实例"},
+			},
+			posNames: []string{"实例编号", "install、uninstall、status、modules 或 module"}, minPos: 2, maxPos: -1,
+			final: true,
+			run:   runKernelSU, human: humanKernelSU, exit: exitKernelSU,
 		},
 		{
 			name: "gles32", args: "<i> on|off|status", summary: "实验功能：让实例报告 GLES 3.2（只改报的版本）",
@@ -598,6 +613,8 @@ type ComponentsStatusResult struct {
 	Components []emu.ComponentStatus `json:"components"`
 	// PlayStore is the optional Google Play Store's five files (not one of Components: never counted as missing).
 	PlayStore components.PlayStoreStatus `json:"play_store"`
+	// KernelSU is the optional KernelSU component's five files (not one of Components: never counted as missing).
+	KernelSU components.KernelSUStatus `json:"kernelsu"`
 }
 
 // ComponentsSourceResult is `components source`: the saved per-user choice.
@@ -1339,11 +1356,14 @@ func runComponents(c *cmdCtx) (any, error) {
 	if len(c.inv.pos) > 0 {
 		action = strings.ToLower(c.inv.pos[0])
 	}
-	if action != "fetch" && action != "status" && action != "source" && action != "import-playstore" {
-		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch 或 import-playstore，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
+	if action != "fetch" && action != "status" && action != "source" && action != "import-playstore" && action != "import-ksu" {
+		return nil, errs.Newf(errs.Usage, "只能是 status、source、fetch、import-playstore 或 import-ksu，收到「%s」", c.inv.pos[0]).WithAdvice(findCommand("components").usageAdvice())
 	}
 	if action == "import-playstore" {
 		return runImportPlayStore(c)
+	}
+	if action == "import-ksu" {
+		return runImportKernelSU(c)
 	}
 	if action == "source" {
 		for _, f := range fetchFlags {
@@ -1392,7 +1412,7 @@ func runComponents(c *cmdCtx) (any, error) {
 			return nil, err
 		}
 		return &ComponentsStatusResult{Root: r.Dir, Components: emu.ComponentStatuses(r.Components()),
-			PlayStore: components.PlayStoreState(r)}, nil
+			PlayStore: components.PlayStoreState(r), KernelSU: components.KernelSUState(r)}, nil
 	}
 	var (
 		r   *root.Root
