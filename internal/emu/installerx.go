@@ -33,6 +33,10 @@ import (
 
 const (
 	installerXPackage = root.InstallerPackage
+	// installerXPinnedSHA256 matches ModAVD's tools/pubrel/config/components.SHA256SUMS.txt for
+	// InstallerX-Revived 26.09 (InstallerX-Revived-online-26.09.apk). Used as the trusted fallback when
+	// modavd-manifest.json is missing or predates components/installerx-revived.apk.
+	installerXPinnedSHA256 = "fe7ac4737885a0426042222e27ed0a637e481e72c742ebe09142fd51448ae85b"
 
 	installerXGuestDir       = "/data/local/tmp/modavd-installerx"
 	installerXNotifiedMarker = "/data/local/tmp/modavd-installerx.notified"
@@ -72,8 +76,9 @@ const installerXPostBootScript = `p=$(pm path ` + installerXPackage + ` 2>/dev/n
 
 // Hooks for tests (without a running emulator).
 var (
-	installerXInstallHook  = (*Manager).installGuestInstaller
-	installerXOutdatedHook = (*Manager).installerXOutdated
+	installerXInstallHook    = (*Manager).installGuestInstaller
+	installerXOutdatedHook   = (*Manager).installerXOutdated
+	installerXFallbackSHA256 = installerXPinnedSHA256
 )
 
 type installerXPayloadInfo struct {
@@ -98,14 +103,19 @@ func (m *Manager) warnInstallerX(format string, args ...any) {
 	}
 }
 
-// verifyInstallerXManifest checks apkSize and apkSHA against modavd-manifest.json when the manifest exists and lists
-// components/installerx-revived.apk. A missing manifest (dev root) or a manifest that does not list the component
-// (older root with a dropped-in APK) is allowed; a malformed manifest or a mismatched size/hash is rejected.
+// verifyInstallerXManifest requires a trusted hash before replacing the guest's stock PackageInstaller:
+//   - when modavd-manifest.json exists and lists components/installerx-revived.apk, both size and SHA-256 must match;
+//   - when modavd-manifest.json or that entry is absent, the APK must match the pinned release SHA-256
+//     (installerXFallbackSHA256); otherwise deployment is skipped before touching the guest.
 func (m *Manager) verifyInstallerXManifest(apkSize int64, apkSHA string) error {
+	rel := "components/" + root.InstallerAPKName
 	data, err := root.ReadFileShared(m.Root.ManifestPath())
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			if strings.EqualFold(apkSHA, installerXFallbackSHA256) {
+				return nil
+			}
+			return fmt.Errorf("缺少 %s，且 %s 的 SHA-256（%s）与内置固定哈希（%s）不符", root.ManifestFile, rel, apkSHA, installerXFallbackSHA256)
 		}
 		return fmt.Errorf("读不出 %s: %v", root.ManifestFile, err)
 	}
@@ -115,10 +125,12 @@ func (m *Manager) verifyInstallerXManifest(apkSize int64, apkSHA string) error {
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xEF\xBB\xBF")), &mf); err != nil {
 		return fmt.Errorf("解析不了 %s: %v", root.ManifestFile, err)
 	}
-	rel := "components/" + root.InstallerAPKName
 	want, ok := mf.Files[rel]
 	if !ok {
-		return nil
+		if strings.EqualFold(apkSHA, installerXFallbackSHA256) {
+			return nil
+		}
+		return fmt.Errorf("%s 缺少 %s 条目，且 SHA-256（%s）与内置固定哈希（%s）不符", root.ManifestFile, rel, apkSHA, installerXFallbackSHA256)
 	}
 	wantSHA := strings.ToLower(strings.TrimSpace(want.SHA256))
 	if !isSHA256Hex(wantSHA) || want.Size <= 0 {

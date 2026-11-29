@@ -68,13 +68,27 @@ esac`)
 f=$(cat "$MODAVD_IX_ROOT/chcon.fail" 2>/dev/null)
 if [ -n "$f" ]; then case "$1" in *"$f"*) exit 1 ;; esac; fi
 exit 0`)
-	stub("rm", `f=$(cat "$MODAVD_IX_ROOT/rm.fail" 2>/dev/null)
+	stub("rm", `real_rm=/bin/rm
+[ -x "$real_rm" ] || real_rm=/usr/bin/rm
+fp=$(cat "$MODAVD_IX_ROOT/rm.partial" 2>/dev/null)
+if [ -n "$fp" ]; then
+  for a in "$@"; do
+    case "$a" in *"$fp"*)
+      # Simulate partial deletion: remove the stock APK inside the directory, leave the directory behind, then fail.
+      if [ -d "$a" ]; then
+        "$real_rm" -f "$a"/*.apk 2>/dev/null
+      fi
+      exit 1
+    ;; esac
+  done
+fi
+f=$(cat "$MODAVD_IX_ROOT/rm.fail" 2>/dev/null)
 if [ -n "$f" ]; then
   for a in "$@"; do
     case "$a" in *"$f"*) exit 1 ;; esac
   done
 fi
-if [ -x /bin/rm ]; then exec /bin/rm "$@"; else exec /usr/bin/rm "$@"; fi`)
+exec "$real_rm" "$@"`)
 	for _, name := range []string{"remount", "chown", "sync"} {
 		stub(name, "exit 0")
 	}
@@ -228,14 +242,62 @@ func TestInstallerXScriptRollsBackWhenStockRemovalFails(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "RESULT failed") {
 		t.Fatalf("expected failure when removing stock installer fails: code=%d out=%q", code, out)
 	}
-	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/priv-app/GooglePackageInstaller/GooglePackageInstaller.apk")); err != nil {
-		t.Fatalf("stock installer must remain intact: %v", err)
-	}
+	assertSingleSystemInstaller(t, g.root, "GooglePackageInstaller/GooglePackageInstaller.apk", "stock")
 	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/priv-app/InstallerXRevived")); !os.IsNotExist(err) {
 		t.Fatalf("InstallerXRevived must be rolled back when stock removal fails, err=%v", err)
 	}
 	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml")); !os.IsNotExist(err) {
 		t.Fatalf("privapp xml must be rolled back when stock removal fails, err=%v", err)
+	}
+}
+
+func TestInstallerXScriptRestoresStockOnPartialStockDelete(t *testing.T) {
+	g := newIXGuest(t)
+	g.stage("apk-v1", "<permissions/>")
+	g.write(g.root+"/rm.partial", "GooglePackageInstaller")
+
+	out, code := g.run("install")
+	if code == 0 || !strings.Contains(out, "RESULT failed") {
+		t.Fatalf("expected failure on partial stock delete: code=%d out=%q", code, out)
+	}
+	assertSingleSystemInstaller(t, g.root, "GooglePackageInstaller/GooglePackageInstaller.apk", "stock")
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/priv-app/InstallerXRevived")); !os.IsNotExist(err) {
+		t.Fatalf("InstallerXRevived must be rolled back after stock is restored, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml")); !os.IsNotExist(err) {
+		t.Fatalf("privapp xml must be rolled back after stock is restored, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.dir + "/stock-backup")); !os.IsNotExist(err) {
+		t.Fatalf("stock backup should be cleaned up, err=%v", err)
+	}
+}
+
+func assertSingleSystemInstaller(t *testing.T, rootSlash, wantRel, wantContent string) {
+	t.Helper()
+	privApp := filepath.FromSlash(rootSlash + "/system/priv-app")
+	var apks []string
+	err := filepath.WalkDir(privApp, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".apk") {
+			rel, rerr := filepath.Rel(privApp, path)
+			if rerr != nil {
+				return rerr
+			}
+			apks = append(apks, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk priv-app: %v", err)
+	}
+	if len(apks) != 1 || apks[0] != wantRel {
+		t.Fatalf("expected exactly one usable system installer APK [%s], got %v", wantRel, apks)
+	}
+	got, err := os.ReadFile(filepath.Join(privApp, filepath.FromSlash(wantRel)))
+	if err != nil || string(got) != wantContent {
+		t.Fatalf("restored installer %s content=%q err=%v, want %q", wantRel, string(got), err, wantContent)
 	}
 }
 

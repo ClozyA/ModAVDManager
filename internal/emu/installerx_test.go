@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
+	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
@@ -131,12 +133,21 @@ func TestParseInstallerXProbeAndNeedsInstall(t *testing.T) {
 }
 
 func TestInstallerXPayloadValidation(t *testing.T) {
+	if installerXPinnedSHA256 != "fe7ac4737885a0426042222e27ed0a637e481e72c742ebe09142fd51448ae85b" {
+		t.Fatalf("unexpected pinned sha256: %s", installerXPinnedSHA256)
+	}
+
 	dir := testutil.TempDir(t)
 	r, err := root.New(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &Manager{Root: r}
+	newMgr := func() (*Manager, *logx.Collector) {
+		col := &logx.Collector{}
+		return &Manager{Root: r, Log: logx.New(col.Sink())}, col
+	}
+
+	m, _ := newMgr()
 	if _, ok := m.installerXPayload(); ok {
 		t.Fatal("missing apk should report ok=false")
 	}
@@ -152,28 +163,6 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 		t.Fatal("invalid zip apk must be rejected")
 	}
 
-	// Valid APK with wrong package name must be rejected.
-	writeMinimalAPK(t, r.InstallerAPK(), "com.example.other", 10)
-	if _, ok := m.installerXPayload(); ok {
-		t.Fatal("wrong package name must be rejected")
-	}
-
-	// Valid APK with versionCode 0 must be rejected.
-	writeMinimalAPK(t, r.InstallerAPK(), root.InstallerPackage, 0)
-	if _, ok := m.installerXPayload(); ok {
-		t.Fatal("zero versionCode must be rejected")
-	}
-
-	// Valid APK without modavd-manifest.json is accepted.
-	apkBytes := writeMinimalAPK(t, r.InstallerAPK(), root.InstallerPackage, 2609)
-	sum := sha256.Sum256(apkBytes)
-	apkSHA := hex.EncodeToString(sum[:])
-	info, ok := m.installerXPayload()
-	if !ok || info.APKPath != r.InstallerAPK() || info.APKSHA != apkSHA || !isSHA256Hex(info.XMLSHA) {
-		t.Fatalf("unexpected payload info: %+v ok=%v", info, ok)
-	}
-
-	// Valid APK with matching modavd-manifest.json entry is accepted.
 	writeManifest := func(files map[string]installerXManifestFile) {
 		raw, err := json.Marshal(map[string]any{"schema": 1, "files": files})
 		if err != nil {
@@ -183,19 +172,55 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	writeManifest(map[string]installerXManifestFile{
-		"components/" + root.InstallerAPKName: {Size: int64(len(apkBytes)), SHA256: apkSHA},
-	})
-	if _, ok := m.installerXPayload(); !ok {
-		t.Fatal("matching manifest entry should be accepted")
+
+	// Valid minimal APK, but no modavd-manifest.json and hash does not match the pinned release hash -> rejected.
+	apkBytes := writeMinimalAPK(t, r.InstallerAPK(), root.InstallerPackage, 2609)
+	sum := sha256.Sum256(apkBytes)
+	apkSHA := hex.EncodeToString(sum[:])
+
+	m, col := newMgr()
+	if _, ok := m.installerXPayload(); ok {
+		t.Fatal("missing manifest with unpinned APK must be rejected")
+	}
+	if joined := strings.Join(col.Messages(), "\n"); !strings.Contains(joined, "内置固定哈希") {
+		t.Fatalf("expected warning mentioning pinned hash, got: %q", joined)
 	}
 
-	// Mismatched SHA-256 in manifest must be rejected.
+	// Manifest exists without components/installerx-revived.apk entry and hash does not match pinned hash -> rejected.
+	writeManifest(map[string]installerXManifestFile{
+		"tools/modavd.exe": {Size: 123, SHA256: apkSHA},
+	})
+	m, col = newMgr()
+	if _, ok := m.installerXPayload(); ok {
+		t.Fatal("manifest missing installer entry with unpinned APK must be rejected")
+	}
+	if joined := strings.Join(col.Messages(), "\n"); !strings.Contains(joined, "缺少 components/installerx-revived.apk 条目") {
+		t.Fatalf("expected warning mentioning missing manifest entry, got: %q", joined)
+	}
+
+	// When the APK matches the pinned release hash, both missing manifest and manifest-without-entry are accepted.
+	origFallback := installerXFallbackSHA256
+	installerXFallbackSHA256 = apkSHA
+	t.Cleanup(func() { installerXFallbackSHA256 = origFallback })
+
+	m, _ = newMgr()
+	info, ok := m.installerXPayload()
+	if !ok || info.APKPath != r.InstallerAPK() || info.APKSHA != apkSHA || !isSHA256Hex(info.XMLSHA) {
+		t.Fatalf("manifest without entry should accept APK matching pinned hash: %+v ok=%v", info, ok)
+	}
+	if err := os.Remove(r.ManifestPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.installerXPayload(); !ok {
+		t.Fatal("missing manifest should accept APK matching pinned hash")
+	}
+
+	// Even when the APK matches the fallback hash, an explicit manifest mismatch MUST reject it.
 	writeManifest(map[string]installerXManifestFile{
 		"components/" + root.InstallerAPKName: {Size: int64(len(apkBytes)), SHA256: "0000000000000000000000000000000000000000000000000000000000000000"},
 	})
 	if _, ok := m.installerXPayload(); ok {
-		t.Fatal("manifest sha256 mismatch must be rejected")
+		t.Fatal("manifest sha256 mismatch must be rejected even if APK matches fallback hash")
 	}
 
 	// Mismatched size in manifest must be rejected.
@@ -206,15 +231,38 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 		t.Fatal("manifest size mismatch must be rejected")
 	}
 
-	// Manifest without the installer entry (older root with dropped-in APK) is accepted.
+	// Valid APK with matching modavd-manifest.json entry is accepted even if different from fallback (future release).
+	installerXFallbackSHA256 = origFallback
 	writeManifest(map[string]installerXManifestFile{
-		"tools/modavd.exe": {Size: 123, SHA256: apkSHA},
+		"components/" + root.InstallerAPKName: {Size: int64(len(apkBytes)), SHA256: apkSHA},
 	})
-	if _, ok := m.installerXPayload(); !ok {
-		t.Fatal("manifest without installer entry should allow valid APK")
+	info, ok = m.installerXPayload()
+	if !ok || info.APKSHA != apkSHA {
+		t.Fatalf("matching manifest entry should be accepted: %+v ok=%v", info, ok)
 	}
 
-	// Corrupt manifest must be rejected.
+	// Matching manifest entry still rejects wrong package name or versionCode 0.
+	badPkgBytes := writeMinimalAPK(t, r.InstallerAPK(), "com.example.other", 10)
+	badPkgSum := sha256.Sum256(badPkgBytes)
+	writeManifest(map[string]installerXManifestFile{
+		"components/" + root.InstallerAPKName: {Size: int64(len(badPkgBytes)), SHA256: hex.EncodeToString(badPkgSum[:])},
+	})
+	if _, ok := m.installerXPayload(); ok {
+		t.Fatal("wrong package name must be rejected")
+	}
+
+	zeroVerBytes := writeMinimalAPK(t, r.InstallerAPK(), root.InstallerPackage, 0)
+	zeroVerSum := sha256.Sum256(zeroVerBytes)
+	writeManifest(map[string]installerXManifestFile{
+		"components/" + root.InstallerAPKName: {Size: int64(len(zeroVerBytes)), SHA256: hex.EncodeToString(zeroVerSum[:])},
+	})
+	if _, ok := m.installerXPayload(); ok {
+		t.Fatal("zero versionCode must be rejected")
+	}
+
+	// Corrupt manifest must be rejected even if APK matches pinned hash.
+	writeMinimalAPK(t, r.InstallerAPK(), root.InstallerPackage, 2609)
+	installerXFallbackSHA256 = apkSHA
 	if err := os.WriteFile(r.ManifestPath(), []byte("{broken"), 0o644); err != nil {
 		t.Fatal(err)
 	}
