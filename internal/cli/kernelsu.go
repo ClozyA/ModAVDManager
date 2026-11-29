@@ -78,6 +78,9 @@ func kernelSUStateLine(s components.KernelSUStatus) string {
 	case len(missing) < len(s.Files):
 		state = " 不全，缺 " + strings.Join(missing, "、")
 	}
+	if s.DownloadAvailable {
+		return "✗ KernelSU" + state + "（可选；用 components fetch --kernelsu 或 components import-ksu <文件或文件夹> 补全）"
+	}
 	return "✗ KernelSU" + state + "（可选；用 components import-ksu <文件或文件夹> 导入）"
 }
 
@@ -237,6 +240,11 @@ func formatKernelSUResult(w io.Writer, r *emu.KernelSUResult) {
 			fmt.Fprintf(w, "（%s）", r.Version)
 		}
 		fmt.Fprintln(w)
+		if r.Installed {
+			// ModAVD/ModAVD#309, #311: said after every successful install, not warnings of this run (--json unchanged)
+			fmt.Fprintln(w, "已知问题：启用 KernelSU 的实例每次关机会多等几秒，下次开机会多做一遍磁盘检查；原因还在查，见 https://github.com/ModAVD/ModAVD/issues/309")
+			fmt.Fprintln(w, "已知问题：启用 KernelSU 后系统调用会变慢，这台实例的性能会比不启用时低一些，见 https://github.com/ModAVD/ModAVD/issues/311")
+		}
 	case "uninstall":
 		fmt.Fprintf(w, "实例 %d 已移除 KernelSU\n", r.Index)
 	default:

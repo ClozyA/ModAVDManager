@@ -463,9 +463,14 @@ The 4 KiB guest helper in `internal/guest/regional/Regional.java` includes its c
 
 Available for supported Windows x86_64 Android 14 API 34 images. Import all five components before enabling an instance.
 
-- After the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases) is published, download in System Check or run `modavd components fetch --kernelsu`. Until then the manager does not show KernelSU; once a self-built module is imported with the next command, it appears in System Check and in the instance's More actions.
+- Download in System Check or run `modavd components fetch --kernelsu`. The kernel module is the official [ModAVDKernelSU asset](https://github.com/ModAVD/ModAVDKernelSU/releases), checked against a pinned size and SHA-256.
 - `modavd components import-ksu <file or folder>…`. For a locally built `kernelsu.ko`, add `--lkm-sha256 <SHA256>` with a digest you have verified. The full kernel release must match.
 - `modavd ksu <i> install|status|modules`, `modavd ksu <i> module install <zip>… [--no-reboot]`, or `modavd ksu <i> module remove <id> [--no-reboot]`.
 - If boot fails, run `modavd ksu <i> uninstall` to restore stock boot. The guest app and data remain by default. `--purge --yes` removes only managed KernelSU-specific data and the app, leaving the shared module directory intact.
 
 Third-party modules run as root inside the guest. Use trusted sources. Once KernelSU is enabled, the guest's existing root traces remain and KernelSU adds more, such as the KernelSU Manager app and its kernel module. Games and apps may detect them, and some games refuse to run or penalize the account.
+
+Known issues:
+
+- Once enabled, the instance takes a few extra seconds to shut down each time (`/data` times out unmounting while Android shuts down), and its next start replays the file system journal and runs an extra disk check. No data loss was seen in testing; the cause is still being investigated, see [ModAVD/ModAVD#309](https://github.com/ModAVD/ModAVD/issues/309).
+- Once enabled, each system call is about 12–25 % slower; the effect on game frame rates has not been measured yet, see [ModAVD/ModAVD#311](https://github.com/ModAVD/ModAVD/issues/311). For performance measurements and benchmarks, use an instance without KernelSU.

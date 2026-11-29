@@ -238,6 +238,41 @@ test('the block says what enabling risks and the way back, and names no module',
   assert.ok(text.includes(D.KSU_RISK));
 });
 
+test('the block says the known shutdown issue and links it', async () => {
+  const { b } = await ksuBlock(KSU.download);
+  const text = b.el.textContent;
+  assert.match(text, /已知问题/);
+  assert.match(text, /每次关机会多等几秒/);
+  assert.match(text, /磁盘检查/);
+  assert.match(text, /ModAVD\/ModAVD#309/);
+  assert.doesNotMatch(text, /\{issue\}|不会丢/);
+  const link = all(b.el).find(x => x.tagName === 'A' && x.getAttribute('href') === 'https://github.com/ModAVD/ModAVD/issues/309');
+  assert.ok(link, 'a link to the issue');
+  assert.equal(link.textContent, 'ModAVD/ModAVD#309');
+  assert.equal(link.getAttribute('target'), '_blank');
+});
+
+test('the block says the known performance issue and links it', async () => {
+  const { b } = await ksuBlock(KSU.download);
+  const text = b.el.textContent;
+  assert.match(text, /系统调用会变慢/);
+  assert.match(text, /性能会比不启用时低一些/);
+  assert.match(text, /ModAVD\/ModAVD#311/);
+  assert.doesNotMatch(text, /\{issue\}|%/); // no placeholder left, no figure
+  const link = all(b.el).find(x => x.tagName === 'A' && x.getAttribute('href') === 'https://github.com/ModAVD/ModAVD/issues/311');
+  assert.ok(link, 'a link to the issue');
+  assert.equal(link.textContent, 'ModAVD/ModAVD#311');
+  assert.equal(link.getAttribute('target'), '_blank');
+  assert.equal(link.getAttribute('rel'), 'noopener noreferrer');
+  // each known issue on its own line, the performance one after the shutdown one
+  const span = all(b.el).find(x => x.childNodes.includes(link));
+  const kids = [...span.childNodes];
+  const i309 = kids.findIndex(x => x.tagName === 'A' && x.textContent === 'ModAVD/ModAVD#309');
+  const i311 = kids.indexOf(link);
+  assert.ok(i309 >= 0 && i311 > i309, 'performance issue after the shutdown one');
+  assert.ok(kids.slice(i309 + 1, i311).some(x => x.tagName === 'BR'), 'on its own line');
+});
+
 test('下载 KernelSU 组件 can be clicked only when the official module can be downloaded', async () => {
   const off = await ksuBlock(KSU.ready);
   assert.equal(off.b.download.disabled, true);
@@ -257,7 +292,7 @@ async function kernelsu(ksu) {
     'api.js': { api: { get: async () => ({ modules: [] }) } },
     'ui.js': dialogs(r),
     'format.js': { quoted: (inst, i) => `「实例 ${i}」` },
-    'diagnostics.js': { loadDiagnostics: async () => { S.components = components(ksu); }, KSU_RISK: '风险说明（替身）' },
+    'diagnostics.js': { loadDiagnostics: async () => { S.components = components(ksu); }, ksuRiskNote: () => h('div', { text: '风险说明（替身）' }) },
     'panels.js': { openCheck: o => r.checks.push(o) },
     'actions.js': { ksuInstall: (i, onErr) => r.posts.push(['install', i, onErr]), ksuUninstall: (i, purge) => r.posts.push(['uninstall', i, purge]) },
   });
@@ -273,6 +308,7 @@ test('启用 asks with the risks and the way back; 移除 does not repeat them',
   const body = k.dialogs[0].options.body.textContent;
   assert.match(body, /风险说明（替身）/);
   assert.match(body, /实验功能/);
+  assert.equal(k.dialogs[0].options.focus, '.dlg-foot .btn-ghost'); // not the issue link in the warning
   k.dialogs[0].options.onSubmit();
   assert.equal(k.posts[0][0], 'install');
   await k.open(3, 'uninstall');

@@ -14,9 +14,9 @@ const (
 	ComponentVersion  = "3.3.1"
 	KernelVersionCode = "32680"
 	KernelUAPIVersion = "5"
-	// Set all three values after the verified KernelSU LKM is first attached to a ModAVD Release.
-	OfficialLKMSize        = 0
-	OfficialLKMSHA256      = ""
+	// The official KernelSU LKM attached to the ModAVDKernelSU release below (its CI built it twice, byte-identical).
+	OfficialLKMSize        = 259976
+	OfficialLKMSHA256      = "309e048bc2aebcfa493c2b43274f4298c9105438c3be48d23be50b93aa4557c6"
 	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v3.3.1-a14-6.1/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
 )
 
