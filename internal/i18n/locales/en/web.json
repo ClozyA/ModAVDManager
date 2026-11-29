@@ -293,7 +293,7 @@
   "导入 KernelSU 模块…": "Import KernelSU modules…",
   "导入 KernelSU 模块失败": "Failed to import KernelSU modules",
   "导入 KernelSU 组件文件": "Import KernelSU component files",
-  "导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里一键启用 KernelSU 并导入 ReZygisk、LSPosed 等模块。": "Import kernelsu.ko (matching kernel {ver}), ksuinit, ksud, KernelSU.apk, and meta-overlayfs.zip. Once ready, enable KernelSU and import modules like ReZygisk and LSPosed from an instance's More Actions menu.",
+  "导入 kernelsu.ko（需匹配当前内核 {ver}）、ksuinit、ksud、KernelSU.apk 与 meta-overlayfs.zip；就绪后可在实例的「更多操作」里启用 KernelSU 并导入模块。": "Import kernelsu.ko (matching kernel {ver}), ksuinit, ksud, KernelSU.apk, and meta-overlayfs.zip. Once ready, enable KernelSU and import modules from an instance's More actions menu.",
   "导入模块 (.zip)…": "Import modules (.zip)…",
   "导入模块中": "Importing modules",
   "导入游戏": "Import games",
@@ -720,7 +720,7 @@
   "这个目录现在还不能开机，先按上方提示处理": "This folder cannot start instances yet. Follow the notice above first",
   "这个目录现在还不能开机，先按主页上方的提示处理": "This folder cannot start instances yet. Follow the notice at the top of the main page first",
   "这个目录还没有商店的五个文件：在下面下载，或者用自己的文件导入，再给实例补全。": "This folder does not have the store's five files yet: download them below or import your own, then add the store to the instance.",
-  "这个目录还没有齐全的 KernelSU 五个文件：在下面导入后，再给实例启用。": "This root does not have all five KernelSU files yet. Import them below before enabling KernelSU on an instance.",
+  "这个目录还没有齐全的 KernelSU 五个文件：在下面下载或导入后，再给实例启用。": "This root does not have all five KernelSU files yet. Download or import them below before enabling KernelSU on an instance.",
   "这个管理器不能自己更新": "This manager cannot update itself",
   "这个管理器不能自己更新：关掉所有实例和管理器后运行 tools\\modavd.exe update install。用 AUTO-MAS 的也可以在 AUTO-MAS 里更新，它用 AUTO-MAS 设置里的更新源和 CDK。": "This manager cannot update itself: shut down all instances and the manager, then run tools\\modavd.exe update install. If you use AUTO-MAS you can also update from AUTO-MAS, which uses the update source and CDK in AUTO-MAS settings.",
   "这个键不能用：要数字、字母、F1–F24、小键盘数字或 Home / End 这类键": "This key cannot be used: it must be a digit, letter, F1–F24, numpad digit or a key like Home / End",
@@ -766,5 +766,6 @@
   "恢复原版启动。未勾选清理时，客体内的应用和数据会保留。{how}": "Restore stock boot. Guest data and the app remain unless cleanup is selected. {how}",
   "模块会以 root 运行。仅导入你信任的第三方代码。": "Modules run as root. Import only third-party code you trust.",
   "下载 KernelSU 组件": "Download KernelSU components",
-  "正式模块尚未发布": "The official module has not been released"
+  "正式模块尚未发布": "The official module has not been released",
+  "游戏和应用可能检测到 root，有的游戏会因此拒绝运行或处罚账号；导入的模块在客体内以 root 运行。启用后开不了机时，先关机，再在实例的「更多操作」里点「移除 KernelSU…」，或运行 modavd ksu <编号> uninstall，恢复原版启动。": "Games and apps may detect root, and some games refuse to run or penalize the account; imported modules run as root in the guest. If the instance no longer starts after enabling, shut it down, then choose \"Remove KernelSU…\" in the instance's More actions menu, or run modavd ksu <number> uninstall, to restore stock boot."
 }

@@ -6,7 +6,7 @@ import { api } from './api.js';
 import { S, instance } from './store.js';
 import { openDialog, toast, toastError } from './ui.js';
 import { quoted } from './format.js';
-import { loadDiagnostics } from './diagnostics.js';
+import { loadDiagnostics, KSU_RISK } from './diagnostics.js';
 import { openCheck } from './panels.js';
 import * as A from './actions.js';
 
@@ -43,6 +43,7 @@ export async function openKernelSU(i, action) {
       ? tNode(t('为{who}单独生成带 KernelSU 的 ramdisk（不改全局系统镜像），装入 ksud、KernelSU Manager 和 meta-overlayfs 模块系统。'), { who: h('strong', { text: who }) })
       : tNode(t('移除{who}的 KernelSU ramdisk，恢复原版镜像启动。'), { who: h('strong', { text: who }) })),
     !install && h('label', { class: 'checkbox' }, purgeBox, h('span', { text: t('同时清理管理器安装的 KernelSU 数据和应用（保留共享模块目录）') })),
+    install && h('div', { class: 'note-box tone-warn' }, icon('alert'), h('span', { text: KSU_RISK })),
     h('div', { class: 'note-box tone-info' }, icon('info'), h('span', {
       text: install
         ? t('实验功能。首次启用可能先用原版镜像检查客体数据，再冷启动两次以激活 meta-overlayfs。{how}', { how })
@@ -76,7 +77,7 @@ function needKSUFiles() {
   toast({
     tone: 'info',
     title: t('先导入 KernelSU 组件文件'),
-    text: t('这个目录还没有齐全的 KernelSU 五个文件：在下面导入后，再给实例启用。'),
+    text: t('这个目录还没有齐全的 KernelSU 五个文件：在下面下载或导入后，再给实例启用。'),
     timeout: 8000,
   });
 }
