@@ -243,7 +243,7 @@ async function settingsHarness({ diagnostics = true, running = true, get, patch,
     submit: () => settings.options.onSubmit(),
     updateCard(inst) {
       const c = { i: 3, url: null, visible: false, next: 0, fail: 0 };
-      for (const key of ['el', 'title', 'sub', 'cfg', 'pillText', 'pill', 'adb', 'copy', 'more', 'view', 'peek', 'pmark', 'smark', 'notes', 'screen', 'primary', 'phText']) c[key] = h('div');
+      for (const key of ['el', 'title', 'sub', 'cfg', 'pillText', 'pill', 'adb', 'copy', 'more', 'view', 'peek', 'pmark', 'smark', 'kmark', 'notes', 'screen', 'primary', 'phText']) c[key] = h('div');
       cards.namespace.updateCard(c, inst);
       return c;
     },
@@ -500,7 +500,7 @@ test('cards mark an instance that has the Google Play Store', async () => {
   const h = await settingsHarness();
   const c = h.makeCard({ ...h.inst, play_store: true });
   const tline = descendants(c.el).find((x) => x.className === 'card-tline');
-  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark]);
+  assert.deepEqual(tline.childNodes, [c.title, c.pmark, c.smark, c.kmark]);
   assert.equal(c.smark.className, 'smark');
   assert.equal(c.smark.getAttribute('role'), 'img');
   assert.equal(c.smark.getAttribute('aria-label'), '已装 Google Play 商店');
