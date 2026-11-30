@@ -25,6 +25,7 @@ import (
 
 	"modavd/internal/appproxy"
 	"modavd/internal/buildinfo"
+	"modavd/internal/components"
 	"modavd/internal/diagnostics"
 	"modavd/internal/errs"
 	"modavd/internal/jsonord"
@@ -412,6 +413,10 @@ func (c *collector) rootAndVersions() error {
 		if !exists(filepath.Join(c.sdkDir, "emulator")) {
 			c.L(`  警告：找不到 sdk\emulator，模拟器文件不全。`)
 		}
+	}
+
+	if ksu := components.KernelSUStateForSDK(c.sdk()); ksu.LKMVerification != "" {
+		c.L(fmt.Sprintf("KernelSU SDK 模块：source=%s verification=%s sha256=%s", orDash(ksu.Source), ksu.LKMVerification, ksu.LKMSHA256))
 	}
 
 	c.section("模拟器版本")
