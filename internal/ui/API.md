@@ -252,9 +252,9 @@ ModAVD/ModAVD#101，只有 Windows。
 
 ### KernelSU（实验）
 
-- `kernelsu` 字段随 `GET /api/components` 和 `components status --json` 返回。`source` 记录模块是下载（`download`）、导入（`import`）还是未知（空字符串）。`lkm_verification` 为 `official` 时匹配当前发布钉值，为 `trusted` 时仅匹配本地记录的校验值。文件校验通过后才返回 `lkm_verification` 和 `lkm_sha256`。下载和导入作业通过结果的 `from` 标明操作。
+- `kernelsu` 字段随 `GET /api/components` 和 `components status --json` 返回。`source` 记录模块是下载（`download`）、导入（`import`）还是未知（空字符串）。旧版将两种来源都记为 `import`，这类记录显示为未知。`lkm_verification` 为 `official` 时匹配当前发布钉值，为 `trusted` 时仅匹配本地记录的校验值。文件校验通过后才返回 `lkm_verification` 和 `lkm_sha256`。下载和导入作业通过结果的 `from` 标明操作。
 - `POST /api/components/fetch-ksu` 返回根目录作业，从正式 Release 下载和校验全部组件。
 - `POST /api/components/import-ksu` 接收 multipart 的 `file` 字段，返回根目录作业。网页导入只接受管理器固定哈希的模块。
-- `POST /api/instances/{i}/ksu-install` 接收 `{}`，`POST /api/instances/{i}/ksu-uninstall` 接收 `{"purge":false}`。返回实例作业，结果有 `state`、`installed`、`ramdisk_patched` 和 `warnings`。
+- `POST /api/instances/{i}/ksu-install` 接收 `{}`，`POST /api/instances/{i}/ksu-uninstall` 接收 `{"purge":false}`。返回实例作业，结果有 `state`、`installed`、`ramdisk_patched` 和 `warnings`。彻底移除时，如果 `meta-overlayfs` 需要保留，返回 `state: "partial"` 和提示，之后可再次提交 `{"purge":true}` 清理保留的数据。
 - `GET /api/instances/{i}/ksu-modules` 读取开机实例的 `index` 和 `modules`。
 - `POST /api/instances/{i}/ksu-modules/install` 接收 multipart 的 `file` 字段，`POST /api/instances/{i}/ksu-modules/remove` 接收 `{"id":"module_id"}`。返回实例作业。批量导入部分成功时，错误的 `details.kernelsu_written_modules` 是已写入模块 ID 的 JSON 数组字符串，可能在下次启动生效。

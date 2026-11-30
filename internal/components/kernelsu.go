@@ -26,7 +26,8 @@ const (
 )
 
 const (
-	kernelSUSourceKey        = "ModAVD.Source"
+	kernelSULKMSourceKey     = "ModAVD.LKMSource"
+	kernelSULegacySourceKey  = "ModAVD.Source"
 	kernelSUKernelVersionKey = "ModAVD.KernelVersion"
 	kernelSULKMVerMagicKey   = "ModAVD.LKMVerMagic"
 	kernelSULKMSHA256Key     = "ModAVD.LKMSHA256"
@@ -157,10 +158,7 @@ func KernelSUStateForSDK(sdk string) KernelSUStatus {
 		})
 	}
 	st.Version = root.Revision(dir)
-	switch source := props[kernelSUSourceKey]; source {
-	case KernelSUFromDownload, KernelSUFromImport:
-		st.Source = source
-	}
+	st.Source = kernelSULKMSource(props)
 	if st.LKMVerMagic == "" {
 		st.LKMVerMagic = props[kernelSULKMVerMagicKey]
 	}
@@ -219,6 +217,19 @@ func kernelSUProperties(dir string) map[string]string {
 	}
 	_, values := root.ReadKeyValues(data, false)
 	return values
+}
+
+// Before acquisition was recorded separately, import could also mean download.
+func kernelSULKMSource(props map[string]string) string {
+	switch source := props[kernelSULKMSourceKey]; source {
+	case KernelSUFromDownload, KernelSUFromImport:
+		return source
+	case "":
+		if props[kernelSULegacySourceKey] == KernelSUFromDownload {
+			return KernelSUFromDownload
+		}
+	}
+	return ""
 }
 
 func validateKernelSULKM(data []byte, release string, file kernelsu.File, trusted string) (string, error) {
@@ -455,7 +466,7 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 					importedLKMHash = hex.EncodeToString(sum[:])
 					if werr := os.WriteFile(filepath.Join(out, pf.Name), data, 0o644); werr == nil {
 						vermagic = vm
-						source = existingProps[kernelSUSourceKey]
+						source = kernelSULKMSource(existingProps)
 						res.Kept = append(res.Kept, pf.Name)
 						continue
 					}
@@ -483,7 +494,7 @@ func installKernelSUComponents(ctx context.Context, r *root.Root, files []Import
 	}
 
 	props := fmt.Sprintf("Pkg.Desc=KernelSU LKM and tools for ModAVD.\nPkg.Revision=%s\n%s=%s\n%s=%s\n%s=%s\n%s=%s\n",
-		profile.Version, kernelSUSourceKey, source,
+		profile.Version, kernelSULKMSourceKey, source,
 		kernelSUKernelVersionKey, wantKernel, kernelSULKMVerMagicKey, vermagic, kernelSULKMSHA256Key, importedLKMHash)
 	if err := os.WriteFile(filepath.Join(out, "source.properties"), []byte(props), 0o644); err != nil {
 		return nil, errs.Wrap(errs.Internal, err, "写不了 source.properties："+err.Error())
