@@ -933,6 +933,14 @@ empty_dir() {
 
 empty_image() (
     regular_file "$1" || exit 1
+    # A read-only mount can expose an incomplete directory tree if recovery is pending.
+    superblock=$(LC_ALL=C tune2fs -l "$1") || exit 1
+    printf "%s\n" "$superblock" | grep -Eq "^Filesystem state:[[:space:]]+clean$" || exit 1
+    features=$(printf "%s\n" "$superblock" | grep "^Filesystem features:") || exit 1
+    case " $features " in
+        *" needs_recovery "*) exit 1 ;;
+    esac
+    LC_ALL=C e2fsck -f -n "$1" >/dev/null 2>&1 || exit 1
     probe=$(mktemp -d "$adb/.modavd-meta.XXXXXX") || exit 1
     mounted=
     trap "if [ -n \"\$mounted\" ]; then umount \"\$probe\"; fi; rmdir \"\$probe\"" EXIT
