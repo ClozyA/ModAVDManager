@@ -392,5 +392,6 @@
   "，放在 %s: 盘（剩余 %s GB": null,
   "；模拟器检查未完成": null,
   "；模拟器检查超时": null,
-  "；模拟器检查退出码 %d：%s": null
+  "；模拟器检查退出码 %d：%s": null,
+  "KernelSU SDK 模块：source=%s verification=%s sha256=%s": null
 }
