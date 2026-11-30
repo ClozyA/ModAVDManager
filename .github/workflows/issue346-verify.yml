@@ -1,0 +1,46 @@
+name: Verify KernelSU purge test
+on:
+  push:
+    branches: [codex/kernelsu-purge-script-tests]
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version: '1.26.5'
+          cache: false
+      - name: Run the production-script regression cases
+        shell: pwsh
+        run: |
+          go test ./internal/emu -run '^TestKernelSUGuestPurgeScript$' -count=1 -v
+      - name: Confirm removing the e2fsck guard is detected
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $source = (Resolve-Path 'internal/emu/kernelsu.go').Path
+          $original = Get-Content -Raw -LiteralPath $source
+          $guard = '    LC_ALL=C e2fsck -f -n "$1" >/dev/null 2>&1 || exit 1'
+          if ([regex]::Matches($original, [regex]::Escape($guard)).Count -ne 1) { throw 'Expected one e2fsck guard' }
+          $replacement = Join-Path $env:RUNNER_TEMP 'kernelsu-without-e2fsck.go'
+          $overlay = Join-Path $env:RUNNER_TEMP 'kernelsu-overlay.json'
+          $original.Replace($guard, '    # Diagnostic mutation removes the e2fsck guard.') | Set-Content -Encoding utf8NoBOM -LiteralPath $replacement
+          $files = @{}
+          $files[$source] = $replacement
+          @{ Replace = $files } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM -LiteralPath $overlay
+          $output = go test "-overlay=$overlay" ./internal/emu -run '^TestKernelSUGuestPurgeScript$/^e2fsck_fails$' -count=1 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Output $output
+          if ($code -eq 0 -or $output -notmatch 'expected retention marker' -or $output -notmatch 'purge changed retained guest data') {
+            throw 'The regression test did not detect deletion after failed e2fsck'
+          }
