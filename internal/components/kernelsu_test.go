@@ -223,7 +223,7 @@ func TestOfficialKernelSUProfilePinned(t *testing.T) {
 		t.Fatalf("the built-in KernelSU profile is not downloadable: %+v", profile.Files)
 	}
 	lkm := profile.Files[0]
-	if !lkm.IsLKM || lkm.Size != 259976 || lkm.SHA256 != "309e048bc2aebcfa493c2b43274f4298c9105438c3be48d23be50b93aa4557c6" ||
+	if !lkm.IsLKM || lkm.Size != kernelsu.OfficialLKMSize || lkm.SHA256 != kernelsu.OfficialLKMSHA256 ||
 		lkm.DownloadURL != kernelsu.OfficialLKMDownloadURL {
 		t.Fatalf("official LKM pin: %+v", lkm)
 	}
