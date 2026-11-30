@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/emu"
 	"modavd/internal/errs"
 	"modavd/internal/i18n"
@@ -90,6 +91,27 @@ func TestFormatListTable(t *testing.T) {
 	if !strings.Contains(out, "ModAVD 版本未知") || !strings.Contains(out, `SDK：C:\sdk-src\sdk-mas35（mas-avd.json 的 sdkRoot）`) ||
 		!strings.Contains(out, "还没有实例") {
 		t.Errorf("empty list = %q", out)
+	}
+}
+
+func TestFormatListKernelSU(t *testing.T) {
+	configured := sampleInstance(0)
+	configured.Status, configured.Initialized, configured.KernelSU = emu.StatusOffline, true, true
+	partial := sampleInstance(1)
+	partial.Status, partial.Initialized, partial.KernelSUPartial = emu.StatusOffline, true, true
+	r := &emu.ListResult{Instances: []emu.InstanceInfo{configured, partial}}
+
+	var buf bytes.Buffer
+	formatList(&buf, r)
+	rows := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if !strings.HasSuffix(rows[len(rows)-2], "  已配置 KernelSU") || strings.Contains(rows[len(rows)-1], "KernelSU") {
+		t.Fatalf("KernelSU notes:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	formatList(i18n.Writer(&buf, i18n.English), r)
+	if strings.Count(buf.String(), "KernelSU configured") != 1 || i18n.HasHan(buf.String()) {
+		t.Fatalf("English KernelSU notes:\n%s", buf.String())
 	}
 }
 
@@ -332,6 +354,13 @@ func TestFormatUpdateAndOthers(t *testing.T) {
 	formatUpdate(&buf, &emu.UpdateResult{Instance: sampleInstance(3), Applied: map[string]any{"memory_mb": float64(6144)}})
 	if buf.String() != "已修改实例 3：内存 6 GB\n" {
 		t.Errorf("update float: %q", buf.String())
+	}
+	// ModAVD/ModAVD#286: --fps 36 is taken to 30, said after the change (the result's warnings)
+	buf.Reset()
+	formatUpdate(&buf, &emu.UpdateResult{Instance: sampleInstance(3), Applied: map[string]any{"fps": 30},
+		Warnings: []string{avd.FPSAdjusted(36, 30)}})
+	if buf.String() != "已修改实例 3：帧率 30\n帧率 36 已调整为 30（只有 15 / 30 / 60 三档）\n" {
+		t.Errorf("update fps: %q", buf.String())
 	}
 
 	buf.Reset()

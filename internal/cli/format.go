@@ -224,6 +224,9 @@ func listNotes(in emu.InstanceInfo) []string {
 	if in.PlayStore {
 		notes = append(notes, "已装 Google Play 商店")
 	}
+	if in.KernelSU {
+		notes = append(notes, "已配置 KernelSU")
+	}
 	return notes
 }
 

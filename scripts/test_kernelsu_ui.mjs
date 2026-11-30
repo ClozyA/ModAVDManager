@@ -101,7 +101,7 @@ async function load(entry, stubs, context = {}) {
   async function get(name) {
     if (cache.has(name)) return cache.get(name);
     const values = stubs[name];
-    const extra = name === 'cards.js' ? '\nexport { menuItems };' : '';
+    const extra = name === 'cards.js' ? '\nexport { menuItems, makeCard, updateCard };' : '';
     let text = '';
     if (!values) {
       if (!sources.has(name)) sources.set(name, readFile(new URL(name, base), 'utf8'));
@@ -135,7 +135,7 @@ const components = ksu => (ksu === undefined ? null : { root: 'X', components: [
 
 // ---- the instance menu (cards.js)
 
-async function menuFor(ksu, inst = {}) {
+async function menuFor(ksu, inst = {}, context = {}) {
   const calls = [];
   const m = await load('cards.js', {
     'api.js': { api: {} },
@@ -149,13 +149,35 @@ async function menuFor(ksu, inst = {}) {
     'playstore.js': { openPlayStore: noop, openGSFID: noop },
     'kernelsu.js': { openKernelSU: (i, action) => calls.push([i, action]), openKernelSUModules: i => calls.push([i, 'modules']) },
     'gles32.js': { openGLES32: noop, GLES32_NOTE: '' },
-  });
+  }, context);
   m.S.list = { game_import_supported: true, instances: [] };
   m.S.components = components(ksu);
   const items = m.mod.menuItems({ i: 3, inst: { index: 3, status: 'offline', running: false, initialized: true, bridge: 'installed', ...inst } }).filter(Boolean);
   // spread: an array of this realm (the page's arrays compare unequal to ours)
-  return { calls, ksu: [...items.filter(x => /KernelSU/.test(x.label || '')).map(x => x.label)] };
+  return { calls, cards: m.mod, ksu: [...items.filter(x => /KernelSU/.test(x.label || '')).map(x => x.label)] };
 }
+
+test('the card marks a configured KernelSU instance and hides the mark after removal', async () => {
+  const { cards } = await menuFor(KSU.ready, {}, {
+    IntersectionObserver: class { observe() {} },
+    setInterval: noop,
+    addEventListener: noop,
+    document: { getElementById: () => new Element('input'), addEventListener: noop },
+  });
+  cards.initGrid(new Element('div'));
+  const card = cards.makeCard(3);
+  const inst = { index: 3, status: 'offline', initialized: true };
+  cards.updateCard(card, { ...inst, kernelsu: true });
+  const mark = all(card.el).find(el => el.className === 'kmark');
+  assert.equal(mark.hidden, false);
+  assert.equal(mark.textContent, 'KernelSU');
+  assert.equal(mark.getAttribute('aria-label'), '已配置 KernelSU');
+
+  cards.updateCard(card, { ...inst, kernelsu_partial: true });
+  assert.equal(mark.hidden, true);
+  cards.updateCard(card, inst);
+  assert.equal(mark.hidden, true);
+});
 
 test('without the official module or imported files, no instance menu offers KernelSU', async () => {
   for (const state of [undefined, 'none', 'mac']) {
@@ -225,6 +247,21 @@ async function ksuBlock(ksu) {
   m.S.components = components(ksu);
   return { ...r, b: m.mod.ksuBox(), D: m.mod };
 }
+
+test('KernelSU component status shows the acquisition source and the LKM verification independently', async () => {
+  const official = await ksuBlock({ ...KSU.ready, source: 'download', lkm_verification: 'official' });
+  assert.match(official.b.state.textContent, /正式发布的校验值/);
+  assert.match(official.b.state.textContent, /通过下载取得/);
+
+  const local = await ksuBlock({ ...KSU.ready, source: 'import', lkm_verification: 'trusted' });
+  assert.match(local.b.state.textContent, /仅按本地记录的校验值/);
+  assert.match(local.b.state.textContent, /通过导入取得/);
+  assert.doesNotMatch(local.b.state.textContent, /正式发布的校验值/);
+
+  const legacy = await ksuBlock({ ...KSU.ready, source: '', lkm_verification: 'official' });
+  assert.match(legacy.b.state.textContent, /内核模块来源未知/);
+  assert.match(legacy.b.state.textContent, /正式发布的校验值/);
+});
 
 test('the block says what enabling risks and the way back, and names no module', async () => {
   const { b, D } = await ksuBlock(KSU.download);

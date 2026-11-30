@@ -15,9 +15,9 @@ const (
 	KernelVersionCode = "32680"
 	KernelUAPIVersion = "5"
 	// The official KernelSU LKM attached to the ModAVDKernelSU release below (its CI built it twice, byte-identical).
-	OfficialLKMSize        = 259976
-	OfficialLKMSHA256      = "309e048bc2aebcfa493c2b43274f4298c9105438c3be48d23be50b93aa4557c6"
-	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v3.3.1-a14-6.1/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
+	OfficialLKMSize        = 259360
+	OfficialLKMSHA256      = "c7d4b83f60cb7b0b873ab3b56624de45777620af9a1c66fe64fdbb18be7090f4"
+	OfficialLKMDownloadURL = "https://github.com/ModAVD/ModAVDKernelSU/releases/download/v0.44.1/a14-api34-6.1_kernelsu-v3.3.1_kernelsu.ko"
 )
 
 // File describes one file stored in <sdk>\kernelsu.

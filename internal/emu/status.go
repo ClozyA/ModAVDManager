@@ -255,7 +255,7 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.PlayStore, info.PlayStorePartial = store == playStoreInstalled, store == playStorePartial
 		ramdisk := kernelSURamdiskPath(m.Root, i)
 		info.KernelSU = kernelSURecord(meta) && regularFile(ramdisk) && regularFile(ramdisk+".json")
-		info.KernelSUPartial = !info.KernelSU && (kernelSURecord(meta) || kernelSUOwnsData(meta) || regularFile(ramdisk))
+		info.KernelSUPartial = !info.KernelSU && (kernelSURecord(meta) || kernelSUHasGuestData(meta) || regularFile(ramdisk))
 		info.GLES32 = gles32Record(meta)
 	}
 	info.BossKey = m.bossKeyOf(i)

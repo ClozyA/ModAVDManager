@@ -372,10 +372,6 @@ button { -webkit-tap-highlight-color: transparent; }
 .with-suffix .input { padding-right: 40px; }
 /* the native spinner would sit on top of 「GB」; arrow keys still step the value */
 .with-suffix .input::-webkit-inner-spin-button, .with-suffix .input::-webkit-outer-spin-button { appearance: none; margin: 0; }
-/* frame rate: the number box (name="fps", the value sent) and a slider kept in step */
-.fps-ctl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.fps-ctl .with-suffix { width: 96px; }
-.fps-ctl input[type="range"] { flex: 1; min-width: 120px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .suffix { position: absolute; right: 12px; color: var(--text-3); font-size: 13px; pointer-events: none; }
 /* the boss key: the input that takes a key combination, its clear button and the warning when another program has it */
 .bosskey { display: flex; align-items: center; gap: 6px; }
@@ -600,13 +596,15 @@ button { -webkit-tap-highlight-color: transparent; }
 .pmark .ic { width: 12px; height: 12px; }
 .pmark:hover { box-shadow: inset 0 0 0 1px var(--td); }
 .pmark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-/* the Google Play Store is in: a quiet mark after the title (not a button; the name is in its title and aria-label) */
-.smark {
+/* Instance component marks after the title */
+.smark, .kmark {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 18px; height: 18px; border-radius: 5px;
+  height: 18px; border-radius: 5px;
   background: var(--sunken); color: var(--text-2);
 }
+.smark { width: 18px; }
 .smark .ic { width: 13px; height: 13px; }
+.kmark { padding: 0 5px; font-size: 11px; line-height: 1; }
 
 .adb {
   display: flex; align-items: center; gap: 8px;

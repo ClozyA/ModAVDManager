@@ -101,7 +101,9 @@ func TestImportKernelSUAndState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ImportKernelSU: %v", err)
 	}
-	if res.Skipped || !res.Status.Ready || res.Status.Source != PlayStoreFromImport || res.Status.Version != "3.3.1" {
+	if res.Skipped || !res.Status.Ready || res.From != KernelSUFromImport || res.Status.Source != KernelSUFromImport ||
+		res.Status.LKMVerification != KernelSUVerifiedOfficial || res.Status.LKMSHA256 != ksuTestHash(string(data["kernelsu.ko"])) ||
+		res.Status.Version != "3.3.1" {
 		t.Fatalf("unexpected import result: %+v", res)
 	}
 	if !strings.HasPrefix(res.Status.LKMVerMagic, "6.1.23-") {
@@ -117,6 +119,27 @@ func TestImportKernelSUAndState(t *testing.T) {
 		t.Fatalf("expected second import to skip, got %+v", res2)
 	}
 
+	// Older releases used import for both acquisition methods. Repairing another file
+	// must preserve the unknown origin while keeping the LKM verified.
+	propsPath := filepath.Join(res.Status.Dir, "source.properties")
+	props, err := os.ReadFile(propsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(propsPath, []byte(strings.Replace(string(props), kernelSULKMSourceKey, kernelSULegacySourceKey, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := KernelSUState(r); !st.Ready || st.Source != "" || st.LKMVerification != KernelSUVerifiedOfficial {
+		t.Fatalf("legacy import source was treated as known: %+v", st)
+	}
+	if err := os.Remove(filepath.Join(res.Status.Dir, "ksud")); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := ImportKernelSU(context.Background(), r, []ImportFile{{Path: filepath.Join(srcDir, names["ksud"])}}, Options{})
+	if err != nil || !repaired.Status.Ready || repaired.Status.Source != "" || repaired.Status.LKMVerification != KernelSUVerifiedOfficial {
+		t.Fatalf("repair assigned a source to the retained legacy module: %+v, %v", repaired, err)
+	}
+
 	// Mismatched vermagic LKM (e.g. generic 6.1.166) is rejected before changing anything.
 	badKo := filepath.Join(t.TempDir(), "lkm-x86_64-android14-6.1_kernelsu.ko")
 	if err := os.WriteFile(badKo, makeSyntheticLKM("6.1.166-android14-11 SMP"), 0o644); err != nil {
@@ -125,6 +148,25 @@ func TestImportKernelSUAndState(t *testing.T) {
 	_, err = ImportKernelSU(context.Background(), r, []ImportFile{{Path: badKo}}, Options{})
 	if errs.CodeOf(err) != errs.ComponentsRejected {
 		t.Fatalf("expected ComponentsRejected for wrong vermagic, got %v", err)
+	}
+
+	custom := append(append([]byte(nil), data["kernelsu.ko"]...), 1)
+	customPath := filepath.Join(t.TempDir(), "kernelsu.ko")
+	if err := os.WriteFile(customPath, custom, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	customSHA := ksuTestHash(string(custom))
+	res, err = ImportKernelSU(context.Background(), r, []ImportFile{{Path: customPath}}, Options{KernelSULKMSHA256: customSHA})
+	if err != nil || !res.Status.Ready || res.Status.Source != KernelSUFromImport ||
+		res.Status.LKMVerification != KernelSUVerifiedTrusted || res.Status.LKMSHA256 != customSHA {
+		t.Fatalf("expected a trusted custom module: %+v, %v", res, err)
+	}
+
+	if err := os.WriteFile(filepath.Join(res.Status.Dir, "kernelsu.ko"), data["kernelsu.ko"], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := KernelSUState(r); st.Ready || st.LKMVerification != "" || st.LKMSHA256 != "" {
+		t.Fatalf("module with a mismatched recorded digest appeared verified: %+v", st)
 	}
 }
 
@@ -181,7 +223,7 @@ func TestOfficialKernelSUProfilePinned(t *testing.T) {
 		t.Fatalf("the built-in KernelSU profile is not downloadable: %+v", profile.Files)
 	}
 	lkm := profile.Files[0]
-	if !lkm.IsLKM || lkm.Size != 259976 || lkm.SHA256 != "309e048bc2aebcfa493c2b43274f4298c9105438c3be48d23be50b93aa4557c6" ||
+	if !lkm.IsLKM || lkm.Size != kernelsu.OfficialLKMSize || lkm.SHA256 != kernelsu.OfficialLKMSHA256 ||
 		lkm.DownloadURL != kernelsu.OfficialLKMDownloadURL {
 		t.Fatalf("official LKM pin: %+v", lkm)
 	}
@@ -315,11 +357,25 @@ func TestFetchKernelSURequiresMatchingDownloads(t *testing.T) {
 	}
 	tamper = false
 	got, err := FetchKernelSU(ctx, r, Options{})
-	if err != nil || !got.Status.Ready || !got.Status.DownloadAvailable || calls != 6 {
+	if err != nil || !got.Status.Ready || !got.Status.DownloadAvailable || calls != 6 ||
+		got.From != KernelSUFromDownload || got.Status.Source != KernelSUFromDownload ||
+		got.Status.LKMVerification != KernelSUVerifiedOfficial {
 		t.Fatalf("fetch: %+v, %v, downloads %d", got, err, calls)
 	}
 	got, err = FetchKernelSU(ctx, r, Options{})
-	if err != nil || !got.Skipped || calls != 6 {
+	if err != nil || !got.Skipped || calls != 6 || got.From != KernelSUFromDownload || got.Status.Source != KernelSUFromDownload {
 		t.Fatalf("second fetch: %+v, %v, downloads %d", got, err, calls)
+	}
+
+	propsPath := filepath.Join(got.Status.Dir, "source.properties")
+	props, err := os.ReadFile(propsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(propsPath, []byte(strings.Replace(string(props), kernelSULKMSourceKey, kernelSULegacySourceKey, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := KernelSUState(r); !st.Ready || st.Source != KernelSUFromDownload || st.LKMVerification != KernelSUVerifiedOfficial {
+		t.Fatalf("lost explicit download source from older Manager: %+v", st)
 	}
 }
