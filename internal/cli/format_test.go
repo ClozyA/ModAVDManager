@@ -94,6 +94,27 @@ func TestFormatListTable(t *testing.T) {
 	}
 }
 
+func TestFormatListKernelSU(t *testing.T) {
+	configured := sampleInstance(0)
+	configured.Status, configured.Initialized, configured.KernelSU = emu.StatusOffline, true, true
+	partial := sampleInstance(1)
+	partial.Status, partial.Initialized, partial.KernelSUPartial = emu.StatusOffline, true, true
+	r := &emu.ListResult{Instances: []emu.InstanceInfo{configured, partial}}
+
+	var buf bytes.Buffer
+	formatList(&buf, r)
+	rows := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if !strings.HasSuffix(rows[len(rows)-2], "  已配置 KernelSU") || strings.Contains(rows[len(rows)-1], "KernelSU") {
+		t.Fatalf("KernelSU notes:\n%s", buf.String())
+	}
+
+	buf.Reset()
+	formatList(i18n.Writer(&buf, i18n.English), r)
+	if strings.Count(buf.String(), "KernelSU configured") != 1 || i18n.HasHan(buf.String()) {
+		t.Fatalf("English KernelSU notes:\n%s", buf.String())
+	}
+}
+
 // TestFormatListPlayStore (ModAVD/ModAVD#298): an instance with the Google Play Store says so in 备注, after the
 // other notes; a partial install and an instance without the store say nothing. The English table translates it.
 // --json is unchanged: the same play_store field, no note.

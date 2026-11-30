@@ -150,6 +150,8 @@ function makeCard(i) {
   // the Google Play Store is in (InstanceInfo.play_store): a mark only; adding and removing it are in 更多操作
   const store = t('已装 Google Play 商店');
   c.smark = h('span', { class: 'smark', role: 'img', title: store, 'aria-label': store, hidden: true }, icon('bag'));
+  const kernelSU = t('已配置 KernelSU');
+  c.kmark = h('span', { class: 'kmark', role: 'img', title: kernelSU, 'aria-label': kernelSU, hidden: true, text: 'KernelSU' });
   c.sub = h('div', { class: 'card-sub' });
   c.lmsg = h('div', { class: 'card-sub card-lmsg' });
   c.cfg = h('div', { class: 'card-cfg', title: t('内存 · CPU 核数 · 帧率 · 数据盘（指定大小时）· 数据盘现在实际占的电脑硬盘') });
@@ -175,7 +177,7 @@ function makeCard(i) {
   c.lbar = h('div', { class: 'bar card-lbar', 'aria-hidden': 'true' }, c.lfill);
   c.el = h('article', { class: 'card', 'aria-labelledby': `card-t-${i}` }, c.screen,
     h('div', { class: 'card-body' },
-      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark), c.sub, c.lmsg), c.pill),
+      h('div', { class: 'card-head' }, h('div', { class: 'card-titles' }, h('div', { class: 'card-tline' }, c.title, c.pmark, c.smark, c.kmark), c.sub, c.lmsg), c.pill),
       c.cfg,
       h('div', { class: 'adb' }, h('span', { class: 'adb-label', text: 'ADB' }), c.adb, c.copy),
       c.notes),
@@ -224,6 +226,7 @@ function updateCard(c, inst) {
     attr(c.pmark, 'aria-label', c.pmark.title);
   }
   c.smark.hidden = !inst.play_store;
+  c.kmark.hidden = !inst.kernelsu;
   renderNotes(c, inst, v);
 
   if (!live) {
