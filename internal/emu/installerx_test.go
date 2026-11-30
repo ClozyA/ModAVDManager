@@ -6,16 +6,60 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf16"
 
+	"modavd/internal/adb"
+	"modavd/internal/avd"
 	"modavd/internal/logx"
 	"modavd/internal/root"
 	"modavd/internal/testutil"
 )
+
+func TestInstallerXAttemptKeepsPendingUntilVerified(t *testing.T) {
+	r, err := root.New(testutil.TempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{Root: r}
+	const index = 1
+	if err := os.MkdirAll(avd.Dir(r, index), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name                      string
+		report, probe             adb.Result
+		check, pending, err, boot bool
+	}{
+		{"installed", adb.Result{Out: "RESULT installed"}, adb.Result{}, false, false, false, true},
+		{"rolled back", adb.Result{Code: 1, Out: "RESULT failed"}, adb.Result{}, false, false, true, false},
+		{"unsafe", adb.Result{Code: 1, Out: "RESULT unsafe"}, adb.Result{}, false, true, true, false},
+		{"busy", adb.Result{Code: 1, Out: "RESULT busy"}, adb.Result{}, false, true, true, false},
+		{"interrupted and verified", adb.Result{Code: 1}, adb.Result{Out: "RESULT safe"}, true, false, true, false},
+		{"lost acknowledgement of install", adb.Result{Code: -1}, adb.Result{Out: "RESULT installed"}, true, false, false, true},
+		{"interrupted and unverified", adb.Result{Code: 1}, adb.Result{Code: 1}, true, true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := m.beginInstallerX(index, ""); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = m.finishInstallerX(index, false) })
+			checked := false
+			boot, err := m.finishInstallerXAttempt(index, tc.report, func() adb.Result {
+				checked = true
+				return tc.probe
+			})
+			if boot != tc.boot || (err != nil) != tc.err || checked != tc.check ||
+				m.installerXPending(index) != tc.pending || errors.Is(err, errInstallerXUnsafe) != tc.pending {
+				t.Fatalf("boot=%t err=%v checked=%t pending=%t", boot, err, checked, m.installerXPending(index))
+			}
+		})
+	}
+}
 
 // writeMinimalAPK writes a valid APK ZIP containing a minimal binary AndroidManifest.xml with the given package name
 // and versionCode (sufficient for internal/apk.ReadManifest).

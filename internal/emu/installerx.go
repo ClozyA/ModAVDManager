@@ -27,7 +27,10 @@ import (
 
 	"modavd/internal/adb"
 	"modavd/internal/apk"
+	"modavd/internal/avd"
+	"modavd/internal/errs"
 	"modavd/internal/guest"
+	"modavd/internal/host"
 	"modavd/internal/root"
 )
 
@@ -39,6 +42,8 @@ const (
 	installerXPinnedSHA256 = "fe7ac4737885a0426042222e27ed0a637e481e72c742ebe09142fd51448ae85b"
 
 	installerXGuestDir      = "/data/local/tmp/modavd-installerx"
+	installerXPendingName   = "modavd-installerx-pending"
+	installerXParkedMarker  = "modavd-installerx-writable-system"
 	installerXApkTarget     = "/system/priv-app/InstallerXRevived/InstallerXRevived.apk"
 	installerXXmlTarget     = "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml"
 	installerXPushTimeout   = 2 * time.Minute
@@ -65,9 +70,10 @@ const installerXProbeScript = `s1=$(sha256sum ` + installerXApkTarget + ` 2>/dev
 	`s2=$(sha256sum ` + installerXXmlTarget + ` 2>/dev/null); echo "xml=${s2%% *}"; ` +
 	`n=0; for f in /system/priv-app/GooglePackageInstaller/*.apk /system/priv-app/PackageInstaller/*.apk; do [ -f "$f" ] && n=1; done; echo "native=$n"`
 
-// errInstallerXUnsafe signals that installerx.sh left the guest with 0 or 2+ system installer APKs after a failed
-// rollback; callers must skip the cold boot and surface recovery advice instead of bootlooping Android.
+// errInstallerXUnsafe means the installer layout could not be verified after deployment.
 var errInstallerXUnsafe = errors.New("installerx unsafe installer state")
+
+const installerXUnsafeReason = "installer_unsafe"
 
 // Hooks for tests (without a running emulator).
 var (
@@ -234,10 +240,136 @@ func parseInstallerXResult(out string) string {
 	return ""
 }
 
+func (m *Manager) installerXPendingPath(i int) string {
+	return filepath.Join(avd.Dir(m.Root, i), installerXPendingName)
+}
+
+func (m *Manager) installerXParkedPath(i int) string {
+	return filepath.Join(avd.Dir(m.Root, i), installerXParkedMarker)
+}
+
+func (m *Manager) parkInstallerXMarker(i int) error {
+	active, parked := bridgeMarker(m.Root, i), m.installerXParkedPath(i)
+	if _, err := os.Lstat(active); err != nil {
+		if errors.Is(err, fs.ErrNotExist) && regularFile(parked) {
+			return nil
+		}
+		return err
+	}
+	return host.MoveFileReplaceThrough(active, parked)
+}
+
+func (m *Manager) installerXPending(i int) bool {
+	for _, path := range []string{m.installerXPendingPath(i), m.installerXParkedPath(i)} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) installerXStockRecoveryReady(i int) bool {
+	for _, name := range []string{bridgeMarkerName, "system.img.qcow2", "vendor.img.qcow2"} {
+		if _, err := os.Lstat(filepath.Join(avd.Dir(m.Root, i), name)); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
+// beginInstallerX records the boot that can repair the mounted overlay and hides the writable-system marker from
+// direct emulator launches before any guest files change. An empty boot ID is only used for offline recovery.
+func (m *Manager) beginInstallerX(i int, bootID string) error {
+	if m.installerXPending(i) {
+		return errInstallerXUnsafe
+	}
+	p := m.installerXPendingPath(i)
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return errInstallerXUnsafe
+	}
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.WriteString(bootID)
+	err = errors.Join(writeErr, f.Sync(), f.Close())
+	if err == nil && bootID != "" {
+		err = m.parkInstallerXMarker(i)
+	}
+	if err != nil {
+		if removeErr := os.Remove(p); removeErr != nil {
+			return errors.Join(errInstallerXUnsafe, err, removeErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func (m *Manager) finishInstallerX(i int, restoreWritable bool) error {
+	parked := m.installerXParkedPath(i)
+	var err error
+	if restoreWritable {
+		if _, err = os.Lstat(parked); err == nil {
+			err = host.MoveFileReplaceThrough(parked, bridgeMarker(m.Root, i))
+			if err != nil {
+				return errors.Join(errInstallerXUnsafe, err)
+			}
+		}
+	} else {
+		err = os.Remove(parked)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(errInstallerXUnsafe, err)
+	}
+	if err := os.Remove(m.installerXPendingPath(i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(errInstallerXUnsafe, err)
+	}
+	return nil
+}
+
+func installerXNeedsRecovery(err error) bool {
+	return errs.DetailsOf(err)[errs.Reason] == installerXUnsafeReason
+}
+
+func installerXRecoveryError(i int, running string, cause error) *errs.Error {
+	err := errs.Wrap(errs.NotReady, cause, fmt.Sprintf("实例 %d 的应用安装器状态待恢复，已阻止冷启动", i))
+	switch running {
+	case "true":
+		err.WithAdvice(fmt.Sprintf("保持实例运行，执行 modavd bridge %d recover-installer 恢复应用安装器", i))
+	case "false":
+		err.WithAdvice(fmt.Sprintf("实例已关机，按文档备份系统覆盖层后，执行 modavd bridge %d recover-installer", i))
+	default:
+		err.WithAdvice(fmt.Sprintf("如果实例仍在运行，执行 modavd bridge %d recover-installer；如果已关机，请按文档恢复系统覆盖层", i))
+	}
+	return errs.WithDetails(err, map[string]string{errs.Reason: installerXUnsafeReason, errs.QemuRunning: running})
+}
+
+func (m *Manager) installerXPendingError(i int) error {
+	if !m.installerXPending(i) {
+		return nil
+	}
+	running := "unknown"
+	if _, active, err := m.findQemu(i); err == nil {
+		if active {
+			running = "true"
+		} else {
+			running = "false"
+		}
+	}
+	return installerXRecoveryError(i, running, errInstallerXUnsafe)
+}
+
+func installerXResultDetail(res adb.Result) string {
+	return orText(tail(joinNonEmptyLines(res.Out, " | "), 400), fmt.Sprintf("退出码 %d", res.Code))
+}
+
 // installGuestInstaller pushes InstallerX-Revived and its privapp allowlist XML into the instance's writable system
 // overlay and removes the stock PackageInstaller. Returns changed=true when files were written and a cold boot is
 // needed to load them. Does nothing (changed=false, nil) when components/installerx-revived.apk is not present.
-func (m *Manager) installGuestInstaller(ctx context.Context, i int) (bool, error) {
+func (m *Manager) installGuestInstaller(ctx context.Context, i int) (_ bool, retErr error) {
+	if m.installerXPending(i) {
+		return false, errInstallerXUnsafe
+	}
 	want, ok := m.installerXPayload()
 	if !ok {
 		return false, nil
@@ -247,7 +379,10 @@ func (m *Manager) installGuestInstaller(ctx context.Context, i int) (bool, error
 		return false, fmt.Errorf("建不了 %s: %s", installerXGuestDir, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 	}
 	defer func() {
-		m.shell(ctx, i, "su 0 rm -rf "+installerXGuestDir, 0)
+		// A disconnected shell can still be using the staged files. Recovery uses a separate script path.
+		if !errors.Is(retErr, errInstallerXUnsafe) {
+			m.shell(ctx, i, "su 0 rm -rf "+installerXGuestDir, 0)
+		}
 	}()
 
 	tmpDir, err := os.MkdirTemp("", "modavd-installerx-*")
@@ -255,6 +390,7 @@ func (m *Manager) installGuestInstaller(ctx context.Context, i int) (bool, error
 		return false, err
 	}
 	defer os.RemoveAll(tmpDir)
+	operation := filepath.Base(tmpDir)
 
 	scriptPath, err := guest.LocalFile(filepath.Join(tmpDir, "script"), guest.InstallerX)
 	if err != nil {
@@ -265,7 +401,7 @@ func (m *Manager) installGuestInstaller(ctx context.Context, i int) (bool, error
 		return false, err
 	}
 	wantPath := filepath.Join(tmpDir, "want.txt")
-	if err := os.WriteFile(wantPath, []byte(want.APKSHA+" "+want.XMLSHA+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(wantPath, []byte(want.APKSHA+" "+want.XMLSHA+" "+operation+"\n"), 0o644); err != nil {
 		return false, err
 	}
 
@@ -283,19 +419,147 @@ func (m *Manager) installGuestInstaller(ctx context.Context, i int) (bool, error
 		}
 	}
 
-	res := m.su(ctx, i, "sh "+installerXGuestDir+"/installerx.sh install "+installerXGuestDir, installerXScriptTimeout)
-	switch got := parseInstallerXResult(res.Out); got {
-	case "installed":
-		return true, nil
-	case "unchanged":
-		return false, nil
-	case "unsafe":
-		detail := orText(tail(joinNonEmptyLines(res.Out, " | "), 240), fmt.Sprintf("退出码 %d", res.Code))
-		return false, fmt.Errorf("%w: %s", errInstallerXUnsafe, detail)
-	default:
-		detail := orText(tail(joinNonEmptyLines(res.Out, " | "), 240), fmt.Sprintf("退出码 %d", res.Code))
-		return false, fmt.Errorf("%s（%s）", orText(got, "failed"), detail)
+	_, bootID, _ := m.guestBoot(ctx, i, true)
+	if !isUUID(bootID) {
+		return false, errors.New("读不到客体开机编号，无法安全部署应用安装器")
 	}
+	if err := m.beginInstallerX(i, bootID); err != nil {
+		return false, err
+	}
+	script := "sh " + installerXGuestDir + "/installerx.sh"
+	res := m.su(ctx, i, script+" install "+installerXGuestDir+" "+bootID+" "+operation, installerXScriptTimeout)
+	return m.finishInstallerXAttempt(i, res, func() adb.Result {
+		return m.su(ctx, i, script+" check "+installerXGuestDir+" "+bootID+" "+want.APKSHA+" "+want.XMLSHA, bridgeGuestHashTimeout)
+	})
+}
+
+func (m *Manager) finishInstallerXAttempt(i int, res adb.Result, check func() adb.Result) (bool, error) {
+	got := parseInstallerXResult(res.Out)
+	installed := res.Code == 0 && got == "installed"
+	safe := res.Code == 0 && (got == "installed" || got == "unchanged") ||
+		res.Code == 1 && (got == "failed" || got == "bad-file") || res.Code == 3 && got == "not-writable"
+	if !safe && got != "unsafe" && got != "busy" {
+		probe := check()
+		checked := parseInstallerXResult(probe.Out)
+		installed = probe.Code == 0 && checked == "installed"
+		safe = installed || probe.Code == 0 && checked == "safe"
+	}
+	if !safe {
+		return false, fmt.Errorf("%w: %s", errInstallerXUnsafe, installerXResultDetail(res))
+	}
+	if err := m.finishInstallerX(i, true); err != nil {
+		return false, err
+	}
+	switch {
+	case installed:
+		return true, nil
+	case res.Code == 0 && got == "unchanged":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s（%s）", orText(got, "failed"), installerXResultDetail(res))
+	}
+}
+
+// recoverGuestInstaller runs under the bridge lock. A running guest is repaired in place; an offline guest can
+// resume from stock only after the operator has archived both writable overlays and their boot marker.
+func (m *Manager) recoverGuestInstaller(ctx context.Context, i int, res *BridgeResult, running bool) (*BridgeResult, error) {
+	pending := m.installerXPending(i)
+	if !running && (!m.installerXStockRecoveryReady(i) || m.lockHeld(i, "create")) {
+		return nil, installerXRecoveryError(i, "false", errInstallerXUnsafe)
+	}
+	if !running {
+		if !pending {
+			if err := m.beginInstallerX(i, ""); err != nil {
+				return nil, err
+			}
+		}
+		return m.recoverInstallerFromStock(ctx, i, res)
+	}
+	if !pending && !regularFile(bridgeMarker(m.Root, i)) {
+		res.ExitCode = 0
+		res.Message = "没有待恢复的应用安装器部署"
+		return res, nil
+	}
+
+	_, bootID, _ := m.guestBoot(ctx, i, true)
+	if !isUUID(bootID) {
+		return nil, installerXRecoveryError(i, "true", errInstallerXUnsafe).
+			WithAdvice("读不到客体开机编号，请确认实例仍可通过 adb 访问后再恢复")
+	}
+	if pending {
+		saved, err := os.ReadFile(m.installerXPendingPath(i))
+		if err != nil || string(saved) != bootID {
+			return nil, installerXRecoveryError(i, "true", errInstallerXUnsafe).
+				WithAdvice("当前客体与部署时的开机不同，请正常关机后按文档恢复系统覆盖层")
+		}
+		// The process may have stopped after recording this boot, before it hid the writable-system marker.
+		if err := m.parkInstallerXMarker(i); err != nil {
+			return nil, installerXRecoveryError(i, "true", err)
+		}
+	} else if err := m.beginInstallerX(i, bootID); err != nil {
+		return nil, err
+	}
+	if err := m.runInstallerXRecovery(ctx, i, "recover", bootID); err != nil {
+		return nil, installerXRecoveryError(i, "true", err)
+	}
+	if err := m.finishInstallerX(i, true); err != nil {
+		return nil, installerXRecoveryError(i, "true", err)
+	}
+	m.shell(ctx, i, "su 0 rm -rf "+installerXGuestDir, 0)
+	res.ExitCode = 0
+	res.Message = "应用安装器状态已验证，可以正常关机和开机"
+	res.Installed = bridgeGuest(m, ctx, i) == bridgeProp
+	return res, nil
+}
+
+func (m *Manager) recoverInstallerFromStock(ctx context.Context, i int, res *BridgeResult) (*BridgeResult, error) {
+	sr, err := bridgeStart(m, ctx, i, StartOptions{NoBridge: true, installerXStockRecovery: true})
+	if err != nil {
+		e := errs.As(err)
+		return nil, errs.WithDetail(errs.Wrap(e.Code, err, e.Message).
+			WithAdvice(fmt.Sprintf("若实例仍在运行，先正常关机，再执行 modavd bridge %d recover-installer", i)),
+			errs.Reason, installerXUnsafeReason)
+	}
+	if sr == nil || !sr.Launched {
+		return nil, installerXRecoveryError(i, "true", errInstallerXUnsafe)
+	}
+	res.Warnings = append(res.Warnings, sr.Warnings...)
+	recoveryErr := errInstallerXUnsafe
+	_, bootID, _ := m.guestBoot(ctx, i, true)
+	if isUUID(bootID) {
+		recoveryErr = m.runInstallerXRecovery(ctx, i, "recover-stock", bootID)
+	}
+	if recoveryErr == nil {
+		m.shell(ctx, i, "su 0 rm -rf "+installerXGuestDir, 0)
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createStopTimeout)
+	defer cancel()
+	if err := m.bridgeStop(stopCtx, i, res); err != nil {
+		return nil, err
+	}
+	if recoveryErr != nil {
+		return nil, installerXRecoveryError(i, "false", recoveryErr)
+	}
+	if err := m.finishInstallerX(i, false); err != nil {
+		return nil, installerXRecoveryError(i, "false", err)
+	}
+	res.ExitCode = 0
+	res.Stopped = true
+	res.Message = "已验证原版应用安装器，下次开机可重新部署执行桥和应用安装器"
+	return res, nil
+}
+
+func (m *Manager) runInstallerXRecovery(ctx context.Context, i int, action, bootID string) error {
+	remote, ok := m.pushGuestScript(ctx, i, guest.InstallerX)
+	if !ok {
+		return errInstallerXUnsafe
+	}
+	reply := m.su(ctx, i, "sh "+remote+" "+action+" "+installerXGuestDir+" "+bootID, installerXScriptTimeout)
+	if reply.Code != 0 || parseInstallerXResult(reply.Out) != "safe" {
+		m.Log.Warnf("实例 %d 恢复应用安装器失败: %s", i, installerXResultDetail(reply))
+		return errInstallerXUnsafe
+	}
+	return nil
 }
 
 // setupGuestInstaller runs installerx.sh postboot on bridged instances: on every boot it applies a fabricated Settings
@@ -311,6 +575,12 @@ func (m *Manager) setupGuestInstaller(ctx context.Context, i int) {
 		return
 	}
 	res := m.su(ctx, i, "sh "+remote+" postboot", 0)
+	for _, line := range outputLines(res.Out) {
+		if strings.TrimSpace(line) == "PROTECTION failed" {
+			m.Log.Warnf("实例 %d 未能保护应用安装器免于被停用: %s", i, installerXResultDetail(res))
+			break
+		}
+	}
 	if res.Code != 0 {
 		m.Log.Debugf("实例 %d 应用安装器开机收尾未完成: %s", i, orText(tail(res.Out, 200), fmt.Sprintf("退出码 %d", res.Code)))
 		return

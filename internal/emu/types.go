@@ -267,6 +267,8 @@ type StartOptions struct {
 	// bridgeLocked: the caller (Bridge) holds the instance's bridge lock, so the install step runs under it instead of
 	// taking it (the lock is per handle: a second TryLock in the same process fails).
 	bridgeLocked bool
+	// installerXStockRecovery allows Bridge to boot once from the original system after the old overlays were archived.
+	installerXStockRecovery bool
 	// kernelSURamdisk is a private trial boot override used during KernelSU installation.
 	kernelSURamdisk string
 	// creating: create's own first boot (crud.go), which may boot an instance whose metadata says creating.
