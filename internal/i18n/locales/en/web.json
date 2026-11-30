@@ -774,6 +774,7 @@
   "内核模块仅按本地记录的校验值核对。": "The kernel module was verified against the local checksum.",
   "内核模块匹配正式发布的校验值。": "The kernel module matches the official release checksum.",
   "内核模块通过下载取得。": "The kernel module was downloaded.",
+  "内核模块来源未知。": "The kernel module source is unknown.",
   "内核模块通过导入取得。": "The kernel module was imported.",
   "KernelSU 的正式组件已齐全，无需下载。": "All official KernelSU components are present. No download needed.",
   "KernelSU 组件已下载并校验。": "KernelSU components were downloaded and verified.",

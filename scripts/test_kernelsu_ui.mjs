@@ -235,6 +235,10 @@ test('KernelSU component status shows the acquisition source and the LKM verific
   assert.match(local.b.state.textContent, /仅按本地记录的校验值/);
   assert.match(local.b.state.textContent, /通过导入取得/);
   assert.doesNotMatch(local.b.state.textContent, /正式发布的校验值/);
+
+  const legacy = await ksuBlock({ ...KSU.ready, source: '', lkm_verification: 'official' });
+  assert.match(legacy.b.state.textContent, /内核模块来源未知/);
+  assert.match(legacy.b.state.textContent, /正式发布的校验值/);
 });
 
 test('the block says what enabling risks and the way back, and names no module', async () => {

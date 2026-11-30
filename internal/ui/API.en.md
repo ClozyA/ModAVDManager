@@ -252,9 +252,9 @@ Tap coordinates on the screen are converted and validated against the size of th
 
 ### KernelSU (experimental)
 
-- `GET /api/components` and `components status --json` return `kernelsu`. Its `source` is `download`, `import`, or an empty string when unknown. `lkm_verification` is `official` for a match with the current release pin or `trusted` for a match with the local checksum. `lkm_verification` and `lkm_sha256` are present only after the module passes verification. The download and import jobs identify the operation in `from`.
+- `GET /api/components` and `components status --json` return `kernelsu`. Its `source` is `download`, `import`, or an empty string when unknown. Older `import` records used for both downloads and imports are reported as unknown. `lkm_verification` is `official` for a match with the current release pin or `trusted` for a match with the local checksum. `lkm_verification` and `lkm_sha256` are present only after the module passes verification. The download and import jobs identify the operation in `from`.
 - `POST /api/components/fetch-ksu` returns a root job that downloads and verifies all components from the official releases.
 - `POST /api/components/import-ksu` takes multipart `file` parts and returns a root job. Browser imports require a module digest pinned by Manager.
-- `POST /api/instances/{i}/ksu-install` takes `{}` and `POST /api/instances/{i}/ksu-uninstall` takes `{"purge":false}`. Both return an instance job with `state`, `installed`, `ramdisk_patched`, and `warnings` in the result.
+- `POST /api/instances/{i}/ksu-install` takes `{}` and `POST /api/instances/{i}/ksu-uninstall` takes `{"purge":false}`. Both return an instance job with `state`, `installed`, `ramdisk_patched`, and `warnings` in the result. If a purge keeps `meta-overlayfs`, the result has `state: "partial"` and a warning. A later `{"purge":true}` can retry removal of the retained data.
 - `GET /api/instances/{i}/ksu-modules` returns the running instance's `index` and `modules`.
 - `POST /api/instances/{i}/ksu-modules/install` takes multipart `file` parts and `POST /api/instances/{i}/ksu-modules/remove` takes `{"id":"module_id"}`. Both return an instance job. On a partial batch failure, `details.kernelsu_written_modules` is a JSON-array string of module IDs that were written and may take effect on the next boot.

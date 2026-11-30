@@ -68,6 +68,8 @@ func kernelSUStateLine(s components.KernelSUStatus) string {
 			line += "，下载的"
 		case components.KernelSUFromImport:
 			line += "，导入的"
+		default:
+			line += "，模块来源未知"
 		}
 		switch s.LKMVerification {
 		case components.KernelSUVerifiedOfficial:

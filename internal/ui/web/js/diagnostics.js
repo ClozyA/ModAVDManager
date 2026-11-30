@@ -199,7 +199,8 @@ export function fillKSUBox(b) {
     if (st.lkm_verification === 'official') bits.push(t('内核模块匹配正式发布的校验值。'));
     if (st.lkm_verification === 'trusted') bits.push(t('内核模块仅按本地记录的校验值核对。'));
     if (st.source === 'download') bits.push(t('内核模块通过下载取得。'));
-    if (st.source === 'import') bits.push(t('内核模块通过导入取得。'));
+    else if (st.source === 'import') bits.push(t('内核模块通过导入取得。'));
+    else bits.push(t('内核模块来源未知。'));
     setText(b.state, bits.join(' '));
   }
   b.running.hidden = !(imp || upload);

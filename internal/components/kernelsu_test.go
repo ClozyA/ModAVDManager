@@ -119,6 +119,27 @@ func TestImportKernelSUAndState(t *testing.T) {
 		t.Fatalf("expected second import to skip, got %+v", res2)
 	}
 
+	// Older releases used import for both acquisition methods. Repairing another file
+	// must preserve the unknown origin while keeping the LKM verified.
+	propsPath := filepath.Join(res.Status.Dir, "source.properties")
+	props, err := os.ReadFile(propsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(propsPath, []byte(strings.Replace(string(props), kernelSULKMSourceKey, kernelSULegacySourceKey, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := KernelSUState(r); !st.Ready || st.Source != "" || st.LKMVerification != KernelSUVerifiedOfficial {
+		t.Fatalf("legacy import source was treated as known: %+v", st)
+	}
+	if err := os.Remove(filepath.Join(res.Status.Dir, "ksud")); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := ImportKernelSU(context.Background(), r, []ImportFile{{Path: filepath.Join(srcDir, names["ksud"])}}, Options{})
+	if err != nil || !repaired.Status.Ready || repaired.Status.Source != "" || repaired.Status.LKMVerification != KernelSUVerifiedOfficial {
+		t.Fatalf("repair assigned a source to the retained legacy module: %+v, %v", repaired, err)
+	}
+
 	// Mismatched vermagic LKM (e.g. generic 6.1.166) is rejected before changing anything.
 	badKo := filepath.Join(t.TempDir(), "lkm-x86_64-android14-6.1_kernelsu.ko")
 	if err := os.WriteFile(badKo, makeSyntheticLKM("6.1.166-android14-11 SMP"), 0o644); err != nil {
@@ -344,5 +365,17 @@ func TestFetchKernelSURequiresMatchingDownloads(t *testing.T) {
 	got, err = FetchKernelSU(ctx, r, Options{})
 	if err != nil || !got.Skipped || calls != 6 || got.From != KernelSUFromDownload || got.Status.Source != KernelSUFromDownload {
 		t.Fatalf("second fetch: %+v, %v, downloads %d", got, err, calls)
+	}
+
+	propsPath := filepath.Join(got.Status.Dir, "source.properties")
+	props, err := os.ReadFile(propsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(propsPath, []byte(strings.Replace(string(props), kernelSULKMSourceKey, kernelSULegacySourceKey, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := KernelSUState(r); !st.Ready || st.Source != KernelSUFromDownload || st.LKMVerification != KernelSUVerifiedOfficial {
+		t.Fatalf("lost explicit download source from older Manager: %+v", st)
 	}
 }

@@ -22,13 +22,14 @@ import (
 )
 
 const (
-	kernelSUMetaKey     = "kernelsu"
-	kernelSUOwnedKey    = "kernelsuManagedData"
-	kernelSURamdiskName = "modavd-ramdisk.img"
-	kernelSUGuestTmpDir = "/data/local/tmp/modavd-ksu"
-	kernelSUPushTimeout = 3 * time.Minute
-	kernelSUCmdTimeout  = 3 * time.Minute
-	kernelSUAppPackage  = "me.weishu.kernelsu"
+	kernelSUMetaKey      = "kernelsu"
+	kernelSUOwnedKey     = "kernelsuManagedData"
+	kernelSUMetaPurgeKey = "kernelsuMetaPurgePending"
+	kernelSURamdiskName  = "modavd-ramdisk.img"
+	kernelSUGuestTmpDir  = "/data/local/tmp/modavd-ksu"
+	kernelSUPushTimeout  = 3 * time.Minute
+	kernelSUCmdTimeout   = 3 * time.Minute
+	kernelSUAppPackage   = "me.weishu.kernelsu"
 )
 
 // Values of errs.Reason on KernelSU refusals.
@@ -197,9 +198,26 @@ func kernelSUOwnsData(meta *jsonord.Obj) bool {
 	return ok && b
 }
 
-func (m *Manager) markKernelSUData(i int, owned bool) error {
+func kernelSUMetaPurgePending(meta *jsonord.Obj) bool {
+	if meta == nil {
+		return false
+	}
+	b, ok := meta.Get(kernelSUMetaPurgeKey).BoolVal()
+	return ok && b
+}
+
+func kernelSUHasGuestData(meta *jsonord.Obj) bool {
+	return kernelSUOwnsData(meta) || kernelSUMetaPurgePending(meta)
+}
+
+func (m *Manager) setKernelSUCleanupState(i int, owned, metaPending bool) error {
 	return m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
 		meta.Set(kernelSUOwnedKey, jsonord.NewBool(owned))
+		if metaPending {
+			meta.Set(kernelSUMetaPurgeKey, jsonord.NewBool(true))
+		} else {
+			meta.Delete(kernelSUMetaPurgeKey)
+		}
 		return nil
 	})
 }
@@ -295,7 +313,7 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 				} else {
 					res.State = "partial"
 				}
-			} else if kernelSUOwnsData(m.Root.InstanceMeta(i)) {
+			} else if kernelSUHasGuestData(m.Root.InstanceMeta(i)) {
 				res.State = "partial"
 			} else {
 				res.State = "absent"
@@ -303,7 +321,7 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 			return res, nil
 		}
 		if !kernelSURecord(m.Root.InstanceMeta(i)) || m.checkKernelSUProof(in, ramdisk) != nil {
-			if res.RamdiskPatched || kernelSUOwnsData(m.Root.InstanceMeta(i)) || kernelSURecord(m.Root.InstanceMeta(i)) {
+			if res.RamdiskPatched || kernelSUHasGuestData(m.Root.InstanceMeta(i)) || kernelSURecord(m.Root.InstanceMeta(i)) {
 				res.State = "partial"
 			} else {
 				res.State = "absent"
@@ -312,7 +330,7 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 		}
 		ver, mods, serr := ksuGuestStatus(m, ctx, i)
 		if serr != nil {
-			if res.RamdiskPatched || kernelSUOwnsData(m.Root.InstanceMeta(i)) {
+			if res.RamdiskPatched || kernelSUHasGuestData(m.Root.InstanceMeta(i)) {
 				res.State = "partial"
 			} else {
 				res.State = "absent"
@@ -428,7 +446,7 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 			}
 			return restore(err, true)
 		}
-		if err := m.markKernelSUData(i, true); err != nil {
+		if err := m.setKernelSUCleanupState(i, true, false); err != nil {
 			return restore(err, true)
 		}
 		if err := ksuGuestInstall(m, ctx, i, staging); err != nil {
@@ -469,8 +487,9 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 		return res, nil
 	}
 
-	owned := kernelSUOwnsData(m.Root.InstanceMeta(i))
-	if purge && !owned {
+	meta := m.Root.InstanceMeta(i)
+	owned := kernelSUOwnsData(meta)
+	if purge && !owned && !kernelSUMetaPurgePending(meta) {
 		return res, errs.New(errs.NotReady, "没有这台实例的 KernelSU 数据归属记录，不能清理客体数据")
 	}
 	if !res.RamdiskPatched && !kernelSURecord(m.Root.InstanceMeta(i)) && !purge {
@@ -500,12 +519,13 @@ func (m *Manager) KernelSU(ctx context.Context, i int, action string, purge bool
 		res.Restarted = wasRunning
 	}
 	if purge {
-		retained, purgeErr := ksuGuestPurge(m, ctx, i)
+		retained, purgeErr := ksuGuestPurge(m, ctx, i, !owned)
 		if retained {
-			res.Warnings = append(res.Warnings, "保留 meta-overlayfs：其他模块可能仍需要它，或无法确认文件归属。")
+			res.State = "partial"
+			res.Warnings = append(res.Warnings, "已保留 meta-overlayfs，因为可能还有其他模块数据，或无法确认文件归属。处理后可重试彻底移除。")
 		}
 		if purgeErr == nil {
-			purgeErr = m.markKernelSUData(i, false)
+			purgeErr = m.setKernelSUCleanupState(i, false, retained)
 		}
 		if !wasRunning {
 			cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultBootTimeout)
@@ -864,13 +884,20 @@ func (m *Manager) runKernelSUKernelProbe(ctx context.Context, i int) (string, er
 	return ver, nil
 }
 
-func (m *Manager) runKernelSUGuestPurge(ctx context.Context, i int) (bool, error) {
-	// The caller has checked the instance ownership record and booted the stock ramdisk.
-	res := m.su(ctx, i, kernelSUGuestPurgeScript, kernelSUCmdTimeout)
+func (m *Manager) runKernelSUGuestPurge(ctx context.Context, i int, metaOnly bool) (bool, error) {
+	// The caller has checked the cleanup record and booted the stock ramdisk.
+	script := kernelSUGuestPurgeScript
+	if !metaOnly {
+		script += "rm -rf \"$adb/ksu\" \"$adb/ksud\" || exit 1\n"
+	}
+	res := m.su(ctx, i, script+"sync\n", kernelSUCmdTimeout)
 	if res.Code != 0 {
 		return false, errs.Newf(errs.LaunchFailed, "清理 KernelSU 客体数据失败：%s", tail(res.Out, 200))
 	}
 	retained := slices.Contains(strings.Fields(res.Out), "meta-overlayfs-retained")
+	if metaOnly {
+		return retained, nil
+	}
 	apk := m.shell(ctx, i, "su 0 pm uninstall "+kernelSUAppPackage, kernelSUCmdTimeout)
 	if apk.Code != 0 {
 		left := m.shell(ctx, i, "su 0 pm path "+kernelSUAppPackage, kernelSUCmdTimeout)
@@ -881,9 +908,8 @@ func (m *Manager) runKernelSUGuestPurge(ctx context.Context, i int) (bool, error
 	return retained, nil
 }
 
-// Verify the unchanged property file and installed x86_64 binary from the bundled
-// meta-overlayfs 1.3.1 archive so existing instances can be cleaned without the
-// SDK cache. Its modules.img may contain other modules' overlays.
+// Only remove files from the bundled meta-overlayfs 1.3.1 installation. Check
+// both module directories and the ext4 image, which may hold other modules.
 const kernelSUGuestPurgeScript = `
 adb=/data/adb
 active=$adb/modules/meta-overlayfs
@@ -892,19 +918,75 @@ link=$adb/metamodule
 
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 
-bundled_meta() {
+regular_file() { [ -f "$1" ] && [ ! -L "$1" ]; }
+
+same_file() {
+    regular_file "$1" || return 1
+    sum=$(sha256sum "$1") || return 1
+    [ "${sum%% *}" = "$2" ]
+}
+
+empty_dir() {
     [ -d "$1" ] && [ ! -L "$1" ] &&
-        [ -f "$1/module.prop" ] && [ ! -L "$1/module.prop" ] &&
-        [ -f "$1/meta-overlayfs" ] && [ ! -L "$1/meta-overlayfs" ] || return 1
-    prop=$(sha256sum "$1/module.prop") && binary=$(sha256sum "$1/meta-overlayfs") || return 1
-    [ "${prop%% *}" = 9c24bd27e1efd6d8568ab795b1787141185f9951794317d8338fbe8f38ee46d3 ] &&
-        [ "${binary%% *}" = 4ff9a64aaff1095ee172bd16189b8ffb37cacf522523edebadd191547ef125b6 ]
+        children=$(find "$1" -mindepth 1 -maxdepth 1 -print) && [ -z "$children" ]
+}
+
+empty_image() (
+    regular_file "$1" || exit 1
+    probe=$(mktemp -d "$adb/.modavd-meta.XXXXXX") || exit 1
+    mounted=
+    trap "if [ -n \"\$mounted\" ]; then umount \"\$probe\"; fi; rmdir \"\$probe\"" EXIT
+    trap "exit 1" HUP INT TERM
+    # noload prevents journal replay, even for a read-only ext4 mount.
+    mount -t ext4 -o loop,ro,noload,nodev,nosuid,noexec "$1" "$probe" || exit 1
+    mounted=1
+    # mke2fs leaves an empty lost+found directory in a new image.
+    unexpected=$(find "$probe" -mindepth 1 -maxdepth 1 ! -name lost+found -print) || exit 1
+    [ -z "$unexpected" ] || exit 1
+    if exists "$probe/lost+found"; then
+        empty_dir "$probe/lost+found" || exit 1
+    fi
+    umount "$probe" || exit 1
+    mounted=
+)
+
+bundled_meta() {
+    [ -d "$1" ] && [ ! -L "$1" ] && ls -A "$1" >/dev/null || return 1
+    same_file "$1/module.prop" 9c24bd27e1efd6d8568ab795b1787141185f9951794317d8338fbe8f38ee46d3 || return 1
+    for path in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        exists "$path" || continue
+        case "${path##*/}" in
+            module.prop) continue ;;
+            meta-overlayfs) digest=4ff9a64aaff1095ee172bd16189b8ffb37cacf522523edebadd191547ef125b6 ;;
+            metainstall.sh) digest=faadbf01b84638d3d11f806d4ede5fac421192d8f4d31d8c17e279cc62aa2dc3 ;;
+            metamount.sh) digest=67ce384984fb43a8e17aad77c497891f9b2b17b2ba8601677b23be759be48a1d ;;
+            metauninstall.sh) digest=833e1299a4ff3ae2f2c629e0f8cebf9f54026c2efe8d9614e51a4fe64c472e3a ;;
+            post-mount.sh) digest=d27f99f18f674f8f3d6ccaf3806321ac18264318d5b20e53397fb9103dce2773 ;;
+            uninstall.sh) digest=f8d62ca9523bb73216fa7d812f3bc07f4444f39f33bcb3c2b1bf00d65ef980ad ;;
+            customize.sh) digest=9524097461a391997df79b699c14afbcac4be6ce73bcfe6f27e6532d4cc1f147 ;;
+            update|disable|remove) regular_file "$path" && [ ! -s "$path" ] || return 1; continue ;;
+            mnt) empty_dir "$path" || return 1; continue ;;
+            modules.img) empty_image "$path" || return 1; continue ;;
+            *) return 1 ;;
+        esac
+        same_file "$path" "$digest" || return 1
+    done
+}
+
+remove_bundled_meta() {
+    if exists "$1/mnt"; then
+        rmdir "$1/mnt" || return 1
+    fi
+    # Only names approved by bundled_meta may be removed, even if the directory changes.
+    rm -f "$1/meta-overlayfs" "$1/metainstall.sh" "$1/metamount.sh" "$1/metauninstall.sh" \
+        "$1/post-mount.sh" "$1/uninstall.sh" "$1/customize.sh" "$1/update" "$1/disable" "$1/remove" \
+        "$1/modules.img" "$1/module.prop" && rmdir "$1"
 }
 
 clean_meta() {
     for parent in "$adb/modules" "$adb/modules_update"; do
         if exists "$parent"; then
-            [ -d "$parent" ] && [ ! -L "$parent" ] || return 2
+            [ -d "$parent" ] && [ ! -L "$parent" ] && ls -A "$parent" >/dev/null || return 2
         fi
     done
 
@@ -916,11 +998,6 @@ clean_meta() {
         return 0
     fi
 
-    for dir in "$active" "$pending"; do
-        if exists "$dir"; then
-            bundled_meta "$dir" || return 2
-        fi
-    done
     for parent in "$adb/modules" "$adb/modules_update"; do
         for entry in "$parent"/* "$parent"/.[!.]* "$parent"/..?*; do
             if exists "$entry" && [ "$entry" != "$parent/meta-overlayfs" ]; then
@@ -929,16 +1006,25 @@ clean_meta() {
         done
     done
 
-    # Do not traverse another filesystem even if the module files match.
-    if grep -Eq " /data/adb/(modules|modules_update)/meta-overlayfs(/[^ ]*)? " /proc/self/mountinfo; then
+    # Refuse unexpected mounts on the parents and below either module directory.
+    if grep -Eq " /data/adb(/(modules|modules_update)(/meta-overlayfs(/[^ ]*)?)?)? " /proc/self/mountinfo; then
         return 2
     elif [ "$?" -ne 1 ]; then
         return 1
     fi
+    for dir in "$active" "$pending"; do
+        if exists "$dir"; then
+            bundled_meta "$dir" || return 2
+        fi
+    done
+    for dir in "$active" "$pending"; do
+        if exists "$dir"; then
+            remove_bundled_meta "$dir" || return 1
+        fi
+    done
     if [ "$target" = "$active" ]; then
         rm "$link" || return 1
     fi
-    rm -rf "$active" "$pending"
 }
 
 if [ -L "$adb" ] || { exists "$adb" && [ ! -d "$adb" ]; }; then
@@ -957,7 +1043,6 @@ case $? in
     2) echo meta-overlayfs-retained ;;
     *) exit 1 ;;
 esac
-rm -rf "$adb/ksu" "$adb/ksud" && sync
 `
 
 func (m *Manager) runKernelSUGuestModuleInstall(ctx context.Context, i int, localZip string) error {

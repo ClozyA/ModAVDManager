@@ -30,7 +30,7 @@ func TestKernelSUModuleProvenanceInSummary(t *testing.T) {
 		filepath.Join("platform-tools", "source.properties"): []byte("Pkg.Revision=35\n"),
 		filepath.Join(root.KernelSUDir, "kernelsu.ko"):       data,
 		filepath.Join(root.KernelSUDir, "source.properties"): fmt.Appendf(nil,
-			"Pkg.Revision=%s\nModAVD.Source=import\nModAVD.LKMSHA256=%x\n", profile.Version, digest),
+			"Pkg.Revision=%s\nModAVD.LKMSource=import\nModAVD.LKMSHA256=%x\n", profile.Version, digest),
 	} {
 		file := filepath.Join(sdk, name)
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
