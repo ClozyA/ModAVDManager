@@ -346,6 +346,7 @@
   "已经有 9 台实例了": "There are already 9 instances",
   "已补全": "Added",
   "已装 Google Play 商店": "Google Play Store installed",
+  "已配置 KernelSU": "KernelSU configured",
   "已装好 {name}": "Installed {name}",
   "已装好 {name}（{output}）": "Installed {name} ({output})",
   "已触发": "Triggered",
