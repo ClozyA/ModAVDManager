@@ -984,18 +984,20 @@ type overlayIn struct {
 	StartHeld  bool
 	WatchAlive bool
 	Setup      bootSetupState // only meaningful once Booted
+	BridgeBoot *bridgeBootState
 }
 
 // overlayOut is what the overlay does about it.
 type overlayOut struct {
-	Exit    bool
-	Reason  string  // why it exits: ready, cap, qemu-gone, qemu-never, start-gone, watch-gone
-	Release bool    // the emulator windows are given back now (the instance is ready, or the cap passed)
-	Note    string  // the step that was not finished, while the cover stays up with its note
-	Percent float64 // the bar, 0 to 1; negative: no real percentage yet (the bar is indeterminate)
-	Stage   string  // launch, android, or the setup step
-	Decided bool    // the poller has looked at the instance at least once (nothing is disabled before)
-	Done    bool    // the instance is ready: the eruption and the fade are shown, for overlayDoneShow, with the windows already given back
+	Exit       bool
+	Reason     string  // why it exits: ready, cap, qemu-gone, qemu-never, start-gone, watch-gone
+	Release    bool    // the emulator windows are given back now (the instance is ready, or the cap passed)
+	Note       string  // the step that was not finished, while the cover stays up with its note
+	Percent    float64 // the bar, 0 to 1; negative: no real percentage yet (the bar is indeterminate)
+	Stage      string  // launch, android, or the setup step
+	Decided    bool    // the poller has looked at the instance at least once (nothing is disabled before)
+	Done       bool    // the instance is ready: the eruption and the fade are shown, for overlayDoneShow, with the windows already given back
+	Restarting bool    // a replacement qemu belongs to the same startup task
 }
 
 // overlayMachine decides, look after look. Not safe for concurrent use.
@@ -1029,11 +1031,14 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 	// process that started it ("start" returns right after it let go) and the start lock say nothing about the picture any
 	// more: only its own length (capped) and the qemu going away end it. Before that, nobody left to start things ends it at once.
 	done := !om.doneAt.IsZero()
+	restarting := in.BridgeBoot != nil && in.BridgeBoot.Restarting
 	switch {
 	case !in.WatchAlive && !done:
 		return overlayOut{Exit: true, Reason: "watch-gone"}
 	case in.QemuFound:
 		om.qemuSeen, om.qemuMissing = true, time.Time{}
+	case restarting:
+		om.qemuMissing = time.Time{}
 	case om.qemuSeen:
 		if om.qemuMissing.IsZero() {
 			om.qemuMissing = in.Now
@@ -1044,7 +1049,7 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 	case in.Now.Sub(om.started) >= overlayStartLimit:
 		return overlayOut{Exit: true, Reason: "qemu-never"}
 	}
-	if in.StartHeld || done {
+	if in.StartHeld || in.BridgeBoot != nil || done {
 		om.noStart = time.Time{}
 	} else {
 		if om.noStart.IsZero() {
@@ -1079,6 +1084,12 @@ func (om *overlayMachine) Next(in overlayIn) overlayOut {
 		if in.Now.Sub(om.releasedAt) >= overlayCapNote {
 			out.Exit, out.Reason = true, "cap"
 		}
+		return out
+	}
+	if task := in.BridgeBoot; task != nil && in.Now.Sub(om.started) < 2*overlayHardCap()+bridgeScriptTimeout {
+		out.Stage, out.Percent = task.Step, float64(task.Done)/progressTotal
+		out.Restarting = restarting
+		om.lastStage = out.Stage
 		return out
 	}
 	switch {
@@ -1121,6 +1132,10 @@ func overlayTitle(stage string) string {
 		s = "正在设置输入法…"
 	case "first_boot":
 		s = "正在做首次初始化…"
+	case "bridge":
+		s = "正在更新执行桥…"
+	case "bridge-restart":
+		s = "正在为执行桥重新开机…"
 	case readyStepSDCard:
 		s = "正在等存储就绪…"
 	case readyStepBoot:

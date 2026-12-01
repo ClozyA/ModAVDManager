@@ -210,6 +210,13 @@ func (m *Manager) instanceInfo(ctx context.Context, in *avd.Instance, p *host.Pr
 		info.SetupUnfinished = setup.Unfinished
 	}
 	info.Busy = busyOf(m.stopping(i), startHeld, m.lockHeld(i, "bridge"))
+	if task, ok := m.readBridgeBoot(i); booted == nil && ok {
+		info.Status, info.Busy = StatusStarting, "starting"
+		info.SetupStep, info.SetupProgress, info.SetupUnfinished = task.Step, task.Done*100/progressTotal, ""
+		if task.Restarting && !info.Booted {
+			info.SetupStep = "bridge-restart"
+		}
+	}
 	if info.Busy == "" && closing {
 		info.Busy = "stopping"
 	}

@@ -937,6 +937,30 @@ func TestStartRecordAndMarkerBothFailingStillEndsOnline(t *testing.T) {
 
 // ---- the decisions ------------------------------------------------------------------------------------------------
 
+func TestOverlayMachineKeepsBridgeRestartCovered(t *testing.T) {
+	start := time.Now()
+	om := newOverlayMachine(start)
+	in := overlayIn{Now: start, QemuFound: true, Tracked: true, Booted: true, WatchAlive: true,
+		Setup: bootSetupState{Ready: true}, BridgeBoot: &bridgeBootState{Step: "bridge", Done: 600}}
+	if out := om.Next(in); out.Release || out.Exit || out.Stage != "bridge" || out.Percent != .6 {
+		t.Fatalf("first guest is ready but update is pending: %+v", out)
+	}
+	in.BridgeBoot = &bridgeBootState{Step: "bridge-restart", Done: 650, Restarting: true}
+	in.QemuFound, in.Booted = false, false
+	in.Now = start.Add(time.Second)
+	om.Next(in)
+	in.Now = in.Now.Add(overlayQemuGrace + overlayNoStartGrace)
+	if out := om.Next(in); out.Release || out.Exit || !out.Restarting || out.Percent != .65 {
+		t.Fatalf("no guest between cold boots: %+v", out)
+	}
+	in.QemuFound, in.Booted = true, true
+	in.Now = in.Now.Add(time.Second)
+	in.BridgeBoot = nil
+	if out := om.Next(in); !out.Release || !out.Done || out.Exit || out.Percent != 1 {
+		t.Fatalf("final boot is finished: %+v", out)
+	}
+}
+
 func TestOverlayMachineLifecycle(t *testing.T) {
 	t0 := time.Date(2026, 11, 27, 22, 0, 0, 0, time.UTC)
 	om := newOverlayMachine(t0)
@@ -1361,6 +1385,58 @@ func TestOverlayRunCoversUntilTheInstanceIsOnline(t *testing.T) {
 		t.Error("still covered")
 	}
 	t.Logf("windows back and cover gone %v after the setup was recorded as done", time.Since(done).Round(10*time.Millisecond))
+}
+
+func TestOverlayRunHoldsItsPlaceBetweenBridgeBoots(t *testing.T) {
+	f := newOverlayFixture(t)
+	lock, free, err := host.TryLock(f.m.lockPath(f.i, bridgeBootLock))
+	if err != nil || !free {
+		t.Fatalf("startup task lock: %v %v", free, err)
+	}
+	defer lock.Unlock()
+	var current atomic.Pointer[host.Process]
+	first := f.q
+	current.Store(&first)
+	f.run.find = func() (host.Process, bool, error) {
+		if q := current.Load(); q != nil {
+			return *q, true, nil
+		}
+		return host.Process{}, false, nil
+	}
+	job := &bridgeBoot{m: f.m, i: f.i, state: bridgeBootState{Round: testRound, Step: "bridge", Done: 600}}
+	job.publish()
+	f.start()
+	f.waitFor("first window covered", 5*time.Second, f.covered)
+	frame := win.GeometryOf(f.emu.Main).Frame
+	job.restart()
+	f.emu.Hide()
+	current.Store(nil)
+	f.waitFor("stand-alone cover at the original frame", 5*time.Second, func() bool {
+		h := win.WindowFromPoint((frame.Left+frame.Right)/2, (frame.Top+frame.Bottom)/2)
+		return h != 0 && h != f.emu.Main && win.GeometryOf(h).Frame == frame
+	})
+	if f.ended.Load() {
+		t.Fatal("overlay exited during the restart")
+	}
+	second := wintest.Start(t)
+	second.Move(int(frame.Left)+60, int(frame.Top)+60, frame.Width(), frame.Height())
+	q, ok := host.FindProcess(second.PID)
+	if !ok {
+		t.Fatal("replacement process not found")
+	}
+	me := f.run.watch
+	f.m.writeWatchInfo(f.i, watchInfo{QemuPID: q.PID, QemuCreated: q.Created, WatchPID: me.PID, WatchCreated: me.Created})
+	current.Store(&q)
+	f.waitFor("replacement window positioned and disabled", 5*time.Second, func() bool {
+		return win.GeometryOf(second.Main).Frame == frame && !win.IsWindowEnabled(second.Main)
+	})
+	f.q = q
+	f.boot.Store(&[2]bool{true, true})
+	f.record(func(r *readyRecord) { r.Done = true })
+	job.finish(nil, nil)
+	if code := f.wait("final setup done", 5*time.Second); code != 0 || !win.IsWindowEnabled(second.Main) {
+		t.Fatalf("replacement window was not restored: exit %d", code)
+	}
 }
 
 // What the overlay does not own it does not touch: Qt's hidden helper window stays hidden, enabled and where it was, and a

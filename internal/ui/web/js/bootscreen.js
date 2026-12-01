@@ -7,6 +7,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 // bootStage: what is being done: launch, android, or the setup's step (setup_step, "boot" when it has not said).
 export function bootStage(inst) {
+  if (inst?.setup_step === 'bridge' || inst?.setup_step === 'bridge-restart') return inst.setup_step;
   if (!inst || !inst.running) return 'launch';
   if (!inst.booted) return 'android';
   return inst.setup_step || 'boot';

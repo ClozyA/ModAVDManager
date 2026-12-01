@@ -105,6 +105,7 @@ const (
 	swpNoActivate     = 0x0010
 	swpShowWindow     = 0x0040
 	swpNoOwnerZOrder  = 0x0200
+	swpAsyncWindowPos = 0x4000
 	wmPaint           = 0x000F
 	wmEraseBkgnd      = 0x0014
 	wmSetCursor       = 0x0020
@@ -315,7 +316,7 @@ func CapturePixels(hwnd uintptr, full bool) (*image.RGBA, bool) {
 
 // CoverSpec says where the cover of one emulator window goes.
 type CoverSpec struct {
-	Owner uintptr // the emulator window; a cover is made for each Owner once
+	Owner uintptr // the emulator window; zero is the stand-alone cover during a restart
 	Rect  Rect    // where, in screen pixels
 	Show  bool    // visible now (the owner is shown and not minimized)
 	Main  bool    // the main window's cover (gets the boot screen), else a plain one
@@ -331,6 +332,8 @@ type OverlayOptions struct {
 	Wake func(o *Overlay)
 	// Paint draws one frame of a cover into c.
 	Paint func(c *Canvas, main bool)
+	// PaintDetached draws the stand-alone cover when the emulator has no window.
+	PaintDetached func(c *Canvas)
 	// Ended is called once when the loop ends, before the covers are destroyed (the session or the machine ends, Quit).
 	Ended func()
 	// OnClose is called on the overlay's thread, at once and before the answer, when something asks the overlay to end
@@ -575,6 +578,10 @@ func (o *Overlay) place(c *cover, s CoverSpec, w, h int) {
 	after, topmost := insertAfterFor(c.owner)
 	next, _, _ := procGetWindow.Call(c.hwnd, gwHwndNext)
 	zOK := next == c.owner && (exStyleOf(c.hwnd)&wsExTopmost != 0) == topmost
+	if c.owner == 0 {
+		after = hwndNoTopmost
+		zOK = true // place above non-topmost windows once; then respect changes in focus
+	}
 	if c.shown && zOK && !rectChanged {
 		return
 	}
@@ -874,10 +881,15 @@ func (cv *Canvas) Image(img *image.RGBA) {
 
 // Fill paints the whole frame one colour (0xRRGGBB).
 func (cv *Canvas) Fill(rgb uint32) {
+	cv.FillRect(Rect{Right: int32(cv.w), Bottom: int32(cv.h)}, rgb)
+}
+
+// FillRect paints one rectangle in canvas coordinates (0xRRGGBB).
+func (cv *Canvas) FillRect(r Rect, rgb uint32) {
 	bmi := bitmapInfoHeader{Width: 1, Height: -1, Planes: 1, BitCount: 32, Compression: biRGB}
 	bmi.Size = uint32(unsafe.Sizeof(bmi))
 	px := [4]byte{byte(rgb), byte(rgb >> 8), byte(rgb >> 16), 255}
-	procStretchDIBits.Call(cv.dc, 0, 0, uintptr(cv.w), uintptr(cv.h), 0, 0, 1, 1, uintptr(unsafe.Pointer(&px[0])),
+	procStretchDIBits.Call(cv.dc, uintptr(r.Left), uintptr(r.Top), uintptr(r.Width()), uintptr(r.Height()), 0, 0, 1, 1, uintptr(unsafe.Pointer(&px[0])),
 		uintptr(unsafe.Pointer(&bmi)), dibRGBColors, srcCopy)
 }
 
@@ -938,8 +950,18 @@ func (o *Overlay) paintCover(dc uintptr, c *cover) {
 	if !cv.ensure(dc, w, h) {
 		return
 	}
-	o.opt.Paint(cv, c.main)
+	if c.owner == 0 && o.opt.PaintDetached != nil {
+		o.opt.PaintDetached(cv)
+	} else {
+		o.opt.Paint(cv, c.main)
+	}
 	procBitBlt.Call(dc, 0, 0, uintptr(w), uintptr(h), cv.dc, 0, 0, srcCopy)
+}
+
+// MoveBootWindow positions the replacement window without waiting on the emulator's message loop.
+func MoveBootWindow(hwnd uintptr, rect Rect) {
+	procSetWindowPos.Call(hwnd, 0, uintptr(int(rect.Left)), uintptr(int(rect.Top)),
+		uintptr(rect.Width()), uintptr(rect.Height()), swpNoActivate|swpNoZOrder|swpAsyncWindowPos)
 }
 
 // IsEmulatorToolbar: hwnd is the emulator's side toolbar (the tool window titled "Emulator"), not its main window.

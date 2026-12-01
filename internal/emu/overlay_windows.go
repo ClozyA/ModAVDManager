@@ -96,18 +96,22 @@ type overlayRun struct {
 	watchGone atomic.Bool // the process that started it has ended (a handle wait says so)
 
 	// owned by the window thread
-	released   bool // the windows were given back (ready, or the cap)
-	ease       bootscreen.Ease
-	lastEase   time.Time
-	shownPct   float64
-	indet      bool // no real percentage: the bar is indeterminate
-	title      string
-	note       string
-	doneAt     time.Time // when the window thread first saw the instance ready (the eruption's clock)
-	frame      *image.RGBA
-	lastDraw   time.Time
-	lastWindow time.Time
-	watched    uint32
+	released    bool // the windows were given back (ready, or the cap)
+	ease        bootscreen.Ease
+	lastEase    time.Time
+	shownPct    float64
+	indet       bool // no real percentage: the bar is indeterminate
+	title       string
+	note        string
+	doneAt      time.Time // when the window thread first saw the instance ready (the eruption's clock)
+	frame       *image.RGBA
+	lastDraw    time.Time
+	lastWindow  time.Time
+	watched     uint32
+	lastFrame   win.Rect
+	frameOwner  qemuID
+	placed      qemuID
+	windowTitle string
 }
 
 func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, round string) *overlayRun {
@@ -115,6 +119,9 @@ func newOverlayRun(m *Manager, i int, log *logx.Logger, watch host.Process, roun
 		find:   func() (host.Process, bool, error) { return m.findQemu(i) },
 		probe:  func(ctx context.Context) (bool, bool) { return m.bootProbe(ctx, i, 2*time.Second, false) },
 		bootID: func(ctx context.Context) string { _, id, _ := m.guestBoot(ctx, i, false); return id }}
+	if in, err := m.instance(i); err == nil {
+		r.windowTitle = orText(in.Title, in.Name)
+	}
 	return r
 }
 
@@ -173,7 +180,8 @@ func (r *overlayRun) run() int {
 			}
 			r.maintain(ov, time.Now())
 		},
-		Paint: r.paint,
+		Paint:         r.paint,
+		PaintDetached: r.paintDetached,
 		OnClose: func(why string) {
 			r.log.Infof("实例 %d 开机遮罩被要求结束（%s）", r.i, why)
 			r.quitReq.Store(true)
@@ -256,6 +264,8 @@ func (r *overlayRun) poll(ctx context.Context, om *overlayMachine, quit func()) 
 				if ok {
 					pp := p
 					r.qemu.Store(&pp)
+				} else {
+					r.qemu.Store(nil)
 				}
 			}
 		}
@@ -263,6 +273,9 @@ func (r *overlayRun) poll(ctx context.Context, om *overlayMachine, quit func()) 
 		booted := snap.booted.Load()
 		in := overlayIn{Now: now, QemuFound: found, Answered: snap.answered.Load(), Booted: booted, StartHeld: startHeld,
 			WatchAlive: !r.watchGone.Load(), Tracked: r.roundTracked()}
+		if task, ok := r.m.readBridgeBoot(r.i); ok && task.Round == r.round {
+			in.BridgeBoot = &task
+		}
 		if found && booted {
 			in.Setup = r.m.bootSetupOf(r.i, q, startHeld, now, snap.guestBootID, r.round)
 		}
@@ -349,8 +362,15 @@ func (r *overlayRun) tick(o *win.Overlay) {
 // maintain makes the covers fit the emulator's windows now and tells the keeper which windows have a cover.
 func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 	r.lastWindow = now
+	out := r.out.Load()
+	restarting := out != nil && out.Restarting && !r.released
 	qp := r.qemu.Load()
 	if qp == nil {
+		if restarting && r.lastFrame.Width() > 0 {
+			o.Sync([]win.CoverSpec{{Rect: r.lastFrame, Main: true, Show: true}})
+		} else {
+			o.Sync(nil)
+		}
 		return
 	}
 	q := *qp
@@ -364,6 +384,8 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 		return
 	}
 	var specs []win.CoverSpec
+	id := qemuID{q.PID, q.Created}
+	mainVisible := false
 	for _, h := range wins {
 		g := win.GeometryOf(h)
 		if !g.Exists {
@@ -371,11 +393,27 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 		}
 		spec := win.CoverSpec{Owner: h, Show: g.Visible && !g.Minimized, Main: !r.ops.IsToolbar(h)}
 		if spec.Main {
+			if spec.Show {
+				mainVisible = true
+				if restarting && r.frameOwner != id && r.lastFrame.Width() > 0 && r.placed != id {
+					r.placed = id
+					if g.Frame != r.lastFrame {
+						win.MoveBootWindow(h, r.lastFrame)
+					}
+				} else if !restarting || r.frameOwner == id || g.Frame == r.lastFrame {
+					r.lastFrame, r.frameOwner = g.Frame, id
+				}
+			} else if g.Minimized {
+				r.lastFrame = win.Rect{}
+			}
 			spec.Rect = g.Client
 		} else {
 			spec.Rect = g.Frame
 		}
 		specs = append(specs, spec)
+	}
+	if restarting && !mainVisible && r.lastFrame.Width() > 0 {
+		specs = append(specs, win.CoverSpec{Rect: r.lastFrame, Main: true, Show: true})
 	}
 	o.Sync(specs)
 	if r.released || o.Quitting() || r.quitReq.Load() {
@@ -385,11 +423,20 @@ func (r *overlayRun) maintain(o *win.Overlay, now time.Time) {
 	// neither holds.
 	var covered []uintptr
 	for _, s := range specs {
-		if o.CoverOf(s.Owner) != 0 {
+		if s.Owner != 0 && o.CoverOf(s.Owner) != 0 {
 			covered = append(covered, s.Owner)
 		}
 	}
 	r.keeper.Track(q, covered)
+}
+
+func (r *overlayRun) paintDetached(c *win.Canvas) {
+	r.paint(c, true)
+	w, h := c.Size()
+	header := int32(min(38, h))
+	c.FillRect(win.Rect{Right: int32(w), Bottom: header}, 0x20212d)
+	c.TextAligned(r.windowTitle, win.Rect{Left: 12, Right: int32(max(w-82, 12)), Bottom: header}, 14, 0xe8e8ec, false, true)
+	c.Text("−     ×", win.Rect{Left: int32(max(w-76, 0)), Right: int32(w), Bottom: header}, 16, 0xe8e8ec, false)
 }
 
 // release turns the covers into a layer the mouse goes through (the input is free at once, whatever the other process's

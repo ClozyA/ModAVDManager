@@ -276,6 +276,8 @@ type StartOptions struct {
 	// bridgePrep: the caller (Bridge) knows this launch installs the execution bridge, so it is headless even with
 	// Window (the install's last cold boot gets the window). Start also decides it by itself (bridgePrepLaunch).
 	bridgePrep bool
+	// bridgeBoot carries one startup task through the bridge's internal cold restarts.
+	bridgeBoot *bridgeBoot
 	// launchHeadless: set by Start for start: a launch is headless whatever Window says (a bridge prep boot).
 	launchHeadless bool
 	// Launch: open this app once the instance is booted and set up, and report it in StartResult.App (the instance

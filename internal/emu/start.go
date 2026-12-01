@@ -129,7 +129,7 @@ func (m *Manager) Start(ctx context.Context, i int, opt StartOptions) (*StartRes
 var startBootedStep = (*Manager).startBooted
 
 // startBooted is Start without opt.Launch.
-func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (*StartResult, error) {
+func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (result *StartResult, retErr error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
 	}
@@ -153,6 +153,26 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (*St
 	mm := m.withLog(col.Sink())
 	// The execution bridge (bridge.go): an instance this start launches gets its boot marker first (bridgeMarker).
 	bridge := opt.watchQemu == nil && !opt.NoBridge && m.bridgeWanted(i, inst.Config)
+	if opt.bridgeBoot == nil && opt.watchQemu == nil && !opt.bridgeLocked && (bridge || m.lockHeld(i, bridgeBootLock)) {
+		lock, err := m.lock(ctx, i, bridgeBootLock, startLockWait, "另一次开机任务尚未结束")
+		if err != nil {
+			return nil, err
+		}
+		defer lock.Unlock()
+		if bridge {
+			task := &bridgeBoot{m: m, i: i, state: bridgeBootState{Round: newRound(), Step: "launch"}, forward: opt.Progress}
+			task.publish()
+			defer func() {
+				if result != nil {
+					result.TotalSeconds = time.Since(t0).Seconds()
+				}
+				task.finish(result, retErr)
+			}()
+			opt.bridgeBoot, opt.Progress = task, task.progress
+		} else {
+			m.clearBridgeBoot(i)
+		}
+	}
 	opt.bridgeMarker = bridge
 	// A launch that is known to be followed by the bridge's install and cold boots only prepares the instance: it is
 	// headless, and the window comes with the last boot (afterStartBridge).
@@ -202,8 +222,9 @@ func (m *Manager) afterStartBridge(ctx context.Context, i int, opt StartOptions,
 	// does not switch (StartOptions.Window), so this is never an adopt.
 	if opt.Window && res.Launched && !res.launchWindow {
 		m.Log.Infof("ModAVD 实例 %d 准备阶段无头开机已做完，关机后按要求带窗口开机", i)
+		opt.bridgeBoot.restart()
 		r, err := m.bridgeRestart(ctx, i, StartOptions{Window: true, Timeout: opt.Timeout, Progress: opt.Progress,
-			creating: opt.creating})
+			creating: opt.creating, bridgeBoot: opt.bridgeBoot})
 		if err != nil {
 			return nil, errs.Wrap(errs.As(err).Code, err, fmt.Sprintf("实例 %d 准备完以后带窗口开机失败: %v", i, err))
 		}
@@ -264,7 +285,11 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	// The round of this attempt is in the setup marker or the setup record before the overlay is started (overlay.go).
 	roundID := newRound()
 	var overlay *overlayHandle
-	defer func() { overlay.release() }()
+	if opt.bridgeBoot != nil {
+		roundID, overlay = opt.bridgeBoot.state.Round, opt.bridgeBoot.overlay
+	} else {
+		defer func() { overlay.release() }()
+	}
 	watching := false
 	// The boot watch of the qemu is the one process that lives as long as it, so the layer that gives the windows back
 	// when the overlay and this start are both gone: it is started with the overlay (and again, harmlessly, at the end).
@@ -284,6 +309,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 				return
 			}
 			overlay = m.startBootOverlay(i, roundID)
+			if opt.bridgeBoot != nil {
+				opt.bridgeBoot.overlay = overlay
+			}
 		}
 		watchQemu(q)
 	}
@@ -573,7 +601,9 @@ func (m *Manager) start(ctx context.Context, inst *avd.Instance, opt StartOption
 	}
 	// the setup is recorded as done: the boot screen gives the windows back within a look; not left to chance when this
 	// start is about to return
-	overlay.confirm(overlayConfirmWait)
+	if opt.bridgeBoot == nil {
+		overlay.confirm(overlayConfirmWait)
+	}
 
 	// the first-boot setup changed mas-avd.json (initialized, launcher, renderer): build the result from disk again
 	if fresh, err := m.instance(i); err == nil {
