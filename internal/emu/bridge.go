@@ -638,7 +638,8 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	if err != nil {
 		return nil, err
 	}
-	if action != "recover-installer" {
+	installerRecovery := action == "recover-installer" || action == keepStockInstallerAction
+	if !installerRecovery {
 		if err := m.notCreated(i, "不能装卸执行桥"); err != nil {
 			return nil, err
 		}
@@ -669,7 +670,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	if err != nil {
 		return nil, err
 	}
-	if action == "recover-installer" {
+	if installerRecovery {
 		return m.recoverGuestInstaller(ctx, i, res, wasRunning)
 	}
 	if action != "verify" {
@@ -833,7 +834,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 		}
 		return res, nil
 	}
-	return nil, errs.Newf(errs.Usage, "只能是 install、uninstall、verify 或 recover-installer，收到「%s」", action)
+	return nil, errs.Newf(errs.Usage, "只能是 install、uninstall、verify、recover-installer 或 keep-stock-installer，收到「%s」", action)
 }
 
 func markerExists(path string) bool {

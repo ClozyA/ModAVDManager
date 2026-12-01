@@ -275,14 +275,14 @@ func TestInstallerXPayloadValidation(t *testing.T) {
 		t.Fatal("manifest size mismatch must be rejected")
 	}
 
-	// Valid APK with matching modavd-manifest.json entry is accepted even if different from fallback (future release).
+	// The package checksum does not establish compatibility with the privileged-permission allowlist.
 	installerXFallbackSHA256 = origFallback
 	writeManifest(map[string]installerXManifestFile{
 		"components/" + root.InstallerAPKName: {Size: int64(len(apkBytes)), SHA256: apkSHA},
 	})
-	info, ok = m.installerXPayload()
-	if !ok || info.APKSHA != apkSHA {
-		t.Fatalf("matching manifest entry should be accepted: %+v ok=%v", info, ok)
+	m, col = newMgr()
+	if info, ok = m.installerXPayload(); ok || !strings.Contains(strings.Join(col.Messages(), "\n"), "特权权限白名单") {
+		t.Fatalf("unreviewed APK should be rejected despite the matching manifest: %+v ok=%v", info, ok)
 	}
 
 	// Matching manifest entry still rejects wrong package name or versionCode 0.

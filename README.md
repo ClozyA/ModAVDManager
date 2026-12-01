@@ -118,10 +118,12 @@ Apple Silicon macOS 使用 SDK 中原生的 `qemu-img`。磁盘占用按宿主�
 
 **恢复应用安装器**
 
+- 新建时用 `modavd create --stock-installer` 保留原版应用安装器。这个选项会随实例保存，仍可正常安装执行桥。
 - 报错带 `error.details.reason=installer_unsafe` 时，实例还在运行就先保持运行，执行 `modavd bridge <i> recover-installer`。命令会尝试原地恢复，保留执行桥和系统覆盖层里的其他内容。新建失败的实例在恢复成功后可以用 `modavd create --resume <i>` 重试。
 - 部署期间会暂存可写系统开机标记，防止按默认参数直接启动模拟器时挂上尚未验证的覆盖层。原地恢复要用部署时的同一次客体开机。若已经重新开过机，先按下述步骤从原版系统恢复。
 - 如果实例已经完全关机，先从该实例的 `avd\mas_<i>.avd` 目录把 `system.img.qcow2`、`vendor.img.qcow2` 和 `modavd-writable-system`（如存在）移到备份目录。保留用户数据盘以及已有的 `modavd-installerx-pending`，再执行同一个恢复命令。它会开一次原版系统确认安装器状态，归档先前的安装器备份，再正常关机。
 - 从原版系统恢复后，下一次开机可重新部署执行桥和应用安装器。归档的 system / vendor 覆盖层包含之前的系统改动，例如 Google Play 商店和 GLES 3.2。恢复开机后重新检查这些功能，必要时重新安装或设置。
+- 已有实例需要长期保留原版安装器时，按上面的关机与备份步骤操作，再运行 `modavd bridge <i> keep-stock-installer`。验证原版系统并正常关机后才保存选项。随后开机可以重新部署执行桥，仍保留原版安装器。
 
 **Google Play 商店**（`components fetch --play-store`、`components import-playstore`、`playstore`，ModAVD#125）：
 

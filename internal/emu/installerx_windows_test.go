@@ -52,6 +52,30 @@ func TestSetupGuestInstallerRunsThroughSu(t *testing.T) {
 	}
 }
 
+func TestInstallerXStockInstallerCreationKeepsTheBridge(t *testing.T) {
+	m, existing := opsTestInstance(t)
+	i := existing + 1
+	if i == 5 {
+		i++
+	}
+	ctx := context.Background()
+	if _, err := m.Create(ctx, CreateRequest{Index: &i, StockInstaller: true, filesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !m.keepsStockInstaller(i) || !regularFile(bridgeMarker(m.Root, i)) {
+		t.Fatal("the stock installer option must persist independently of the execution bridge")
+	}
+	if m.installerXOutdated(ctx, i) {
+		t.Fatal("a stock instance must not request an InstallerX update")
+	}
+	if changed, err := m.installGuestInstaller(ctx, i); changed || err != nil {
+		t.Fatalf("a stock instance must not attempt InstallerX installation: changed=%v, err=%v", changed, err)
+	}
+	if _, err := m.recoverGuestInstaller(ctx, i, &BridgeResult{Action: keepStockInstallerAction}, true); errs.CodeOf(err) != errs.NotReady {
+		t.Fatalf("using the stock installer is an offline operation: %v", err)
+	}
+}
+
 func TestUpdateBridgeWithInstallerX(t *testing.T) {
 	m, i := opsTestInstance(t)
 	copyTestExe(t, m.Root.AdbExe())

@@ -112,10 +112,12 @@ Apple Silicon macOS uses the SDK's native `qemu-img`. Host usage counts allocate
 
 **Recover the package installer**
 
+- Use `modavd create --stock-installer` to keep the stock package installer on a new instance. The option is saved for that instance, and the execution bridge can still be installed.
 - If `error.details.reason=installer_unsafe` appears while the instance is running, leave it running and execute `modavd bridge <i> recover-installer`. The command attempts an in-place recovery that preserves the execution bridge and other changes in the system overlays. If the error occurred during creation, run `modavd create --resume <i>` after recovery succeeds.
 - During deployment, the writable-system boot marker is set aside so a direct emulator launch with default arguments leaves the unverified overlays detached. In-place recovery requires the same guest boot that ran the deployment. If the guest has rebooted, use the stock recovery procedure below.
 - If the instance is fully off, move `system.img.qcow2`, `vendor.img.qcow2`, and `modavd-writable-system`, if present, from the instance's `avd\mas_<i>.avd` folder to a backup folder. Keep the user data disk and any existing `modavd-installerx-pending` marker in place. Run the same recovery command. It boots the stock system once to verify its installer, archives the previous installer backup, and shuts down normally.
 - After stock recovery, the next start can deploy the execution bridge and package installer again. System changes such as the Google Play Store and GLES 3.2 are in the archived system and vendor overlays. Check these features after restarting, then reinstall or configure them as needed.
+- To keep the stock installer on an existing instance, follow the shutdown and backup steps above, then run `modavd bridge <i> keep-stock-installer`. The option is saved after verifying the stock system and shutting down normally. The next boot can deploy the execution bridge while keeping the stock installer.
 
 **Google Play Store** (`components fetch --play-store`, `components import-playstore`, `playstore`, ModAVD#125):
 

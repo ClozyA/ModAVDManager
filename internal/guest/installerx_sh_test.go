@@ -23,18 +23,25 @@ const ixTestBootID = "e12bdc26-6dd3-4cb5-a597-0e40adce7814"
 
 func newIXGuest(t *testing.T) *ixGuest {
 	t.Helper()
+	missing := func(reason string) {
+		t.Helper()
+		if os.Getenv("MODAVD_REQUIRE_INSTALLERX_SH") == "1" {
+			t.Fatalf("InstallerX shell test prerequisites: %s", reason)
+		}
+		t.Skip(reason)
+	}
 	sh, err := exec.LookPath("sh")
 	if err != nil {
-		t.Skip("no sh")
+		missing("no sh")
 	}
 	for _, tool := range []string{"sha256sum", "cut"} {
 		if _, err := exec.LookPath(tool); err != nil {
-			t.Skip("no " + tool)
+			missing("no " + tool)
 		}
 	}
 	base := testutil.TempDir(t)
 	if strings.ContainsAny(base, " \t") {
-		t.Skip("the temporary directory has a space in its path")
+		missing("the temporary directory has a space in its path")
 	}
 	g := &ixGuest{
 		t:    t,
@@ -81,6 +88,8 @@ elif [ "$1" = overlay ] && [ "$2" = enable ]; then
     exit 1
   fi
   echo com.rosan.installer.x.revived > "$MODAVD_IX_ROOT/overlay.val"
+elif [ "$1" = overlay ] && [ "$2" = disable ]; then
+  rm -f "$MODAVD_IX_ROOT/overlay.val"
 fi`)
 	if _, err := exec.LookPath("flock"); err != nil {
 		stub("flock", `[ ! -e "$MODAVD_IX_ROOT/flock.fail" ]`)
@@ -512,8 +521,13 @@ func TestInstallerXScriptArchivesBackupOnlyOnStock(t *testing.T) {
 	}
 	g.assertFile(backup, "GooglePackageInstaller\n")
 	g.write(g.root+"/proc/sys/kernel/random/boot_id", ixTestBootID+"\n")
-	if out, code := g.run("recover-stock"); code != 0 || !strings.Contains(out, "RESULT safe") {
+	g.write(g.root+"/overlay.val", "com.rosan.installer.x.revived\n")
+	if out, code := g.run("recover-stock"); code != 0 || !strings.Contains(out, "RESULT safe") ||
+		strings.Contains(out, "PROTECTION cleanup-unverified") {
 		t.Fatalf("recover on stock: code=%d out=%q", code, out)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/overlay.val")); !os.IsNotExist(err) {
+		t.Fatalf("protection overlay remains: %v", err)
 	}
 	tmp := filepath.FromSlash(g.root + "/data/local/tmp")
 	entries, err := os.ReadDir(tmp)

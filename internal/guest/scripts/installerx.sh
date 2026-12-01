@@ -300,6 +300,14 @@ recover-stock)
   require_installer_boot
   good_layout && native_present && [ ! -e "$R$APK_DST" ] && [ ! -e "$R$XML_DST" ] ||
     unsafe "offline recovery did not boot the stock system"
+  cur=$(cmd overlay lookup com.android.settings "$OVERLAY_RES" 2>/dev/null | tr -d '\r' | head -1)
+  if [ "$cur" = "$PKG" ]; then
+    cmd overlay disable "$OVERLAY_ID" 2>&1
+    cur=$(cmd overlay lookup com.android.settings "$OVERLAY_RES" 2>/dev/null | tr -d '\r' | head -1)
+  fi
+  if [ -z "$cur" ] || [ "$cur" = "$PKG" ]; then
+    echo "PROTECTION cleanup-unverified"
+  fi
   if [ -e "$BACKUP_DIR" ]; then
     archive=$(mktemp -d "$R/data/local/tmp/modavd-installerx-archive.XXXXXX") &&
       mv "$BACKUP_DIR" "$archive/backup" && sync || unsafe "installer backup could not be archived"

@@ -31,14 +31,14 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/guest"
 	"modavd/internal/host"
+	"modavd/internal/jsonord"
 	"modavd/internal/root"
 )
 
 const (
 	installerXPackage = root.InstallerPackage
-	// installerXPinnedSHA256 matches ModAVD's tools/pubrel/config/components.SHA256SUMS.txt for
-	// InstallerX-Revived 26.09 (InstallerX-Revived-online-26.09.apk). Used as the trusted fallback when
-	// modavd-manifest.json is missing or predates components/installerx-revived.apk.
+	// installerXPinnedSHA256 matches the InstallerX-Revived 26.09 release in ModAVD's component checksums.
+	// Review installerXPermissionsXML against every replacement release before updating this hash.
 	installerXPinnedSHA256 = "fe7ac4737885a0426042222e27ed0a637e481e72c742ebe09142fd51448ae85b"
 
 	installerXGuestDir      = "/data/local/tmp/modavd-installerx"
@@ -74,6 +74,8 @@ const installerXProbeScript = `s1=$(sha256sum ` + installerXApkTarget + ` 2>/dev
 var errInstallerXUnsafe = errors.New("installerx unsafe installer state")
 
 const installerXUnsafeReason = "installer_unsafe"
+
+const keepStockInstallerAction = "keep-stock-installer"
 
 // Hooks for tests (without a running emulator).
 var (
@@ -171,6 +173,10 @@ func (m *Manager) installerXPayload() (installerXPayloadInfo, bool) {
 		m.warnInstallerX("应用安装器跳过: %s 的包名或版本号不对（%q，%d）", apkPath, mf.Package, mf.VersionCode)
 		return installerXPayloadInfo{}, false
 	}
+	if apkSHA != installerXFallbackSHA256 {
+		m.warnInstallerX("应用安装器跳过: 该 APK 尚未与特权权限白名单一起验证（SHA-256 %s）", apkSHA)
+		return installerXPayloadInfo{}, false
+	}
 	return installerXPayloadInfo{
 		APKPath: apkPath,
 		APKSHA:  apkSHA,
@@ -209,10 +215,19 @@ func installerXNeedsInstall(want installerXPayloadInfo, got installerXProbe) boo
 	return got.APKSHA != want.APKSHA || got.XMLSHA != want.XMLSHA || got.Native
 }
 
+func (m *Manager) keepsStockInstaller(i int) bool {
+	meta := m.Root.InstanceMeta(i)
+	if meta == nil {
+		return false
+	}
+	stock, _ := meta.Get(avd.StockInstallerKey).BoolVal()
+	return stock
+}
+
 // installerXOutdated: the booted guest runs on a writable bridged system, components/installerx-revived.apk is present,
 // and the guest is missing it, has an older copy, or still has a stock PackageInstaller in /system/priv-app.
 func (m *Manager) installerXOutdated(ctx context.Context, i int) bool {
-	if !regularFile(bridgeMarker(m.Root, i)) {
+	if m.keepsStockInstaller(i) || !regularFile(bridgeMarker(m.Root, i)) {
 		return false
 	}
 	want, ok := m.installerXPayload()
@@ -370,6 +385,9 @@ func (m *Manager) installGuestInstaller(ctx context.Context, i int) (_ bool, ret
 	if m.installerXPending(i) {
 		return false, errInstallerXUnsafe
 	}
+	if m.keepsStockInstaller(i) {
+		return false, nil
+	}
 	want, ok := m.installerXPayload()
 	if !ok {
 		return false, nil
@@ -463,8 +481,15 @@ func (m *Manager) finishInstallerXAttempt(i int, res adb.Result, check func() ad
 // recoverGuestInstaller runs under the bridge lock. A running guest is repaired in place; an offline guest can
 // resume from stock only after the operator has archived both writable overlays and their boot marker.
 func (m *Manager) recoverGuestInstaller(ctx context.Context, i int, res *BridgeResult, running bool) (*BridgeResult, error) {
+	keepStock := res.Action == keepStockInstallerAction
+	if keepStock && running {
+		return nil, errs.New(errs.NotReady, "保留原版应用安装器需要先正常关机并备份旧系统覆盖层")
+	}
 	pending := m.installerXPending(i)
 	if !running && (!m.installerXStockRecoveryReady(i) || m.lockHeld(i, "create")) {
+		if keepStock {
+			return nil, errs.New(errs.NotReady, "保留原版应用安装器需要先正常关机并备份旧系统覆盖层")
+		}
 		return nil, installerXRecoveryError(i, "false", errInstallerXUnsafe)
 	}
 	if !running {
@@ -517,7 +542,7 @@ func (m *Manager) recoverInstallerFromStock(ctx context.Context, i int, res *Bri
 	if err != nil {
 		e := errs.As(err)
 		return nil, errs.WithDetail(errs.Wrap(e.Code, err, e.Message).
-			WithAdvice(fmt.Sprintf("若实例仍在运行，先正常关机，再执行 modavd bridge %d recover-installer", i)),
+			WithAdvice(fmt.Sprintf("若实例仍在运行，先正常关机，再执行 modavd bridge %d %s", i, res.Action)),
 			errs.Reason, installerXUnsafeReason)
 	}
 	if sr == nil || !sr.Launched {
@@ -540,12 +565,24 @@ func (m *Manager) recoverInstallerFromStock(ctx context.Context, i int, res *Bri
 	if recoveryErr != nil {
 		return nil, installerXRecoveryError(i, "false", recoveryErr)
 	}
+	if res.Action == keepStockInstallerAction {
+		if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+			meta.Set(avd.StockInstallerKey, jsonord.NewBool(true))
+			return nil
+		}); err != nil {
+			return nil, installerXRecoveryError(i, "false", err).
+				WithAdvice(fmt.Sprintf("重新执行 modavd bridge %d keep-stock-installer 保存应用安装器选项", i))
+		}
+	}
 	if err := m.finishInstallerX(i, false); err != nil {
 		return nil, installerXRecoveryError(i, "false", err)
 	}
 	res.ExitCode = 0
 	res.Stopped = true
 	res.Message = "已验证原版应用安装器，下次开机可重新部署执行桥和应用安装器"
+	if m.keepsStockInstaller(i) {
+		res.Message = "已验证并保留原版应用安装器，下次开机仍可重新部署执行桥"
+	}
 	return res, nil
 }
 
@@ -558,6 +595,12 @@ func (m *Manager) runInstallerXRecovery(ctx context.Context, i int, action, boot
 	if reply.Code != 0 || parseInstallerXResult(reply.Out) != "safe" {
 		m.Log.Warnf("实例 %d 恢复应用安装器失败: %s", i, installerXResultDetail(reply))
 		return errInstallerXUnsafe
+	}
+	for _, line := range outputLines(reply.Out) {
+		if strings.TrimSpace(line) == "PROTECTION cleanup-unverified" {
+			m.Log.Warnf("实例 %d 无法确认 InstallerX 的防停用覆盖已移除", i)
+			break
+		}
 	}
 	return nil
 }
