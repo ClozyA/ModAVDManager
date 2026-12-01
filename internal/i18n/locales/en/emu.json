@@ -105,6 +105,7 @@
   "ModAVD 实例 %d 正在关机（模拟器 pid %d 还没退出），等它关完再开机": "ModAVD instance %d is shutting down (emulator pid %d has not exited); waiting for it to finish before starting",
   "ModAVD 实例 %d 正在关机，等了 %.0f 秒模拟器（pid %d）还没退出": "ModAVD instance %d is shutting down; the emulator (pid %d) still had not exited after %.0f s",
   "ModAVD 实例 %d 正在开机，模拟器还没起来，稍后再关": "ModAVD instance %d is starting and the emulator is not up yet; try shutting down again shortly",
+  "ModAVD 实例 %d 正在完成开机任务，稍后再关": "ModAVD instance %d is finishing startup; try shutting down again shortly",
   "ModAVD 实例 %d 正在开机，等模拟器起来再关（最多 %.0f 秒）": "ModAVD instance %d is starting; waiting for the emulator to come up before shutting down (up to %.0f s)",
   "ModAVD 实例 %d 正在整理磁盘，请等整理结束后重试": "ModAVD instance %d is compacting its disk; try again when it finishes",
   "ModAVD 实例 %d 正在新建（后台开机做初始化），%s": "ModAVD instance %d is being created (starting headless in the background for initial setup), %s",

@@ -106,7 +106,7 @@ var stopOpsOf = (*Manager).stopOpsFor
 // Stop shuts instance i down (see StopResult.Method). Stopping an offline instance is not an error, but stopping one
 // whose start has not launched qemu yet is errs.Busy (see waitStartingQemu). errs.Internal when Windows refuses to
 // end qemu (see qemuNotEnded). An external stop of a creating instance is errs.Busy unless CancelCreate is explicit;
-// Force only selects the shutdown method. Internal setup shutdowns and bridge restarts use creating instead.
+// Force only selects the shutdown method. An automatic bridge boot owns shutdowns until all its boots are done.
 func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
@@ -135,6 +135,19 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		if err := os.WriteFile(mm.createCancelPath(i), nil, 0o600); err != nil {
 			return nil, errs.Wrap(errs.Internal, err, "请求取消新建失败")
 		}
+	}
+	task, _ := ctx.Value(bridgeBootContextKey{}).(*bridgeBoot)
+	if !creating && (task == nil || task.i != i) {
+		// A bridge boot can relaunch qemu after a successful shutdown. Hold its lock through the whole stop.
+		// Do not wait: the task can already own this lock and need the stop lock for its next restart.
+		bridgeLock, ok, err := mm.tryOperationLock(i, bridgeBootLock)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, errs.WithDetail(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在完成开机任务，稍后再关", i), errs.Reason, "starting")
+		}
+		defer bridgeLock.Unlock()
 	}
 
 	started := time.Now()
@@ -171,10 +184,6 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		}
 	}
 	if !ok {
-		task, _ := ctx.Value(bridgeBootContextKey{}).(*bridgeBoot)
-		if !creating && (task == nil || task.i != i) && mm.lockHeld(i, bridgeBootLock) {
-			return nil, errs.WithDetail(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在开机，模拟器还没起来，稍后再关", i), errs.Reason, "starting")
-		}
 		res.Method = "already_offline"
 		res.Warnings = c.Messages()
 		return res, nil

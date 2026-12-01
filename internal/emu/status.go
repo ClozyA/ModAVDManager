@@ -62,10 +62,10 @@ func (m *Manager) qemuOf(i int) (host.Process, bool, error) {
 	return p, ok, nil
 }
 
-// StopTargets is a snapshot of this root's running or actively creating instances,
-// ascending. Creations also count between their boots, when no qemu exists. Like
-// the process scan, creation metadata / locks need no adb: List would start the
-// private server and ask each instance, up to 5 s out of a 30 s shutdown budget.
+// StopTargets is a sorted snapshot of this root's running instances and instances
+// busy with creation or bridge boots, including gaps without qemu. The process
+// scan, metadata and locks need no adb: List would start the private server and
+// ask each instance, up to 5 s out of a 30 s shutdown budget.
 func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	if err := requireLifecycle(); err != nil {
 		return nil, err
@@ -88,7 +88,7 @@ func (m *Manager) StopTargets(ctx context.Context) ([]int, error) {
 	targets := make([]int, 0, len(indexes))
 	for _, i := range indexes {
 		if _, ok := procs[i]; !ok {
-			if state, _, _ := m.creation(i); state != creationCreating {
+			if state, _, _ := m.creation(i); state != creationCreating && !m.lockHeld(i, bridgeBootLock) {
 				continue
 			}
 		}
