@@ -3,7 +3,7 @@ import ui from '@nuxt/ui/vite'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 
-const icons = [
+const icons: string[] = [
   'lucide:plus', 'lucide:x', 'lucide:check', 'lucide:check-circle-2', 'lucide:chevron-down',
   'lucide:chevron-right', 'lucide:chevron-left', 'lucide:trash-2', 'lucide:sliders-horizontal',
   'lucide:activity', 'lucide:play', 'lucide:square', 'lucide:rotate-cw', 'lucide:power',
@@ -40,7 +40,7 @@ export default defineConfig(({ mode }) => ({
     alias: [{
       // Nuxt UI 4.13.1 inserts its palette as inline styles. Go only serves same-origin stylesheets.
       find: /^.*[\\/]@nuxt[\\/]ui[\\/]dist[\\/]runtime[\\/]plugins[\\/]colors\.js$/,
-      replacement: fileURLToPath(new URL('./src/static-theme.js', import.meta.url)),
+      replacement: fileURLToPath(new URL('./src/static-theme.ts', import.meta.url)),
     }],
   },
   build: {
@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => ({
     } : mode === 'manager' ? {
       outDir: 'dist-manager',
       manifest: 'manifest.json',
-      rolldownOptions: { input: fileURLToPath(new URL('./src/manager.js', import.meta.url)) },
+      rolldownOptions: { input: fileURLToPath(new URL('./src/manager.ts', import.meta.url)) },
     } : {
       outDir: fileURLToPath(new URL('../web/dev/nuxtui/', import.meta.url)),
     }),

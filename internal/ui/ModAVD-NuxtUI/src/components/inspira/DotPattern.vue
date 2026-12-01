@@ -1,7 +1,10 @@
-<script setup>
-defineProps({
-  size: { type: Number, default: 18 },
-  radius: { type: Number, default: 1.1 },
+<script setup lang="ts">
+withDefaults(defineProps<{
+  size?: number
+  radius?: number
+}>(), {
+  size: 18,
+  radius: 1.1,
 })
 </script>
 

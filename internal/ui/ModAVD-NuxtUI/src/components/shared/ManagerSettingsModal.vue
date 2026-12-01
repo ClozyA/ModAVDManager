@@ -1,15 +1,25 @@
-<script setup>
+<script setup lang="ts">
 import { computed, ref } from 'vue'
+import type { DesignVariant, ModAVDStore } from '../../data/store'
 
-const props = defineProps({
-  open: { type: Boolean, default: false },
-  store: { type: Object, required: true },
-  design: { type: String, default: 'v1' },
-  isDark: { type: Boolean, default: false },
+const props = withDefaults(defineProps<{
+  open?: boolean
+  store: ModAVDStore
+  design?: DesignVariant
+  isDark?: boolean
+}>(), {
+  open: false,
+  design: 'v1',
+  isDark: false,
 })
-const emit = defineEmits(['update:open', 'update:design', 'toggle-theme'])
 
-const activeTab = ref('update')
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+  'update:design': [value: DesignVariant]
+  'toggle-theme': []
+}>()
+
+const activeTab = ref<'update' | 'general'>('update')
 const tabItems = [
   { label: '更新', value: 'update', icon: 'i-lucide-download' },
   { label: '通用与外观', value: 'general', icon: 'i-lucide-settings' },
@@ -17,9 +27,9 @@ const tabItems = [
 
 const ms = computed(() => props.store.state.managerSettings)
 
-const langOptions = computed(() => {
+const langOptions = computed<Array<{ label: string; value: string }>>(() => {
   const sys = ms.value.systemLanguage
-  const items = [
+  const items: Array<{ label: string; value: string }> = [
     { label: sys ? `跟随系统（${sys}）` : '跟随系统', value: 'auto' },
   ]
   const backendLangs = ms.value.languages
@@ -34,7 +44,7 @@ const langOptions = computed(() => {
   return items
 })
 
-const updateHeadline = computed(() => {
+const updateHeadline = computed<{ title: string; badge: string; color: 'info' | 'primary' | 'success' | 'neutral' }>(() => {
   if (ms.value.checking) return { title: '正在检查更新…', badge: '检查中', color: 'info' }
   if (ms.value.hasUpdate && ms.value.latestVersion) {
     return { title: `发现新版本 v${ms.value.latestVersion}`, badge: '可更新', color: 'primary' }
@@ -52,12 +62,16 @@ const updateSubtext = computed(() => {
   return '点击右侧「检查」向所选更新源查询是否有新版本。'
 })
 
-function onSaveCdk() {
-  props.store.saveCdk(ms.value.cdk)
+function onSaveCdk(): void {
+  void props.store.saveCdk(ms.value.cdk)
 }
 
-function onClearCdk() {
-  props.store.saveCdk('')
+function onClearCdk(): void {
+  void props.store.saveCdk('')
+}
+
+function onSelectLanguage(val: unknown): void {
+  if (typeof val === 'string') void props.store.setLocalePreference(val)
 }
 </script>
 
@@ -179,7 +193,7 @@ function onClearCdk() {
                 :model-value="ms.language"
                 :items="langOptions"
                 class="w-full"
-                @update:model-value="store.setLocalePreference($event)"
+                @update:model-value="onSelectLanguage"
               />
               <p class="text-[11px] text-(--ui-text-muted)">仅影响管理器界面，不改动已建实例的安卓系统语言。</p>
             </div>

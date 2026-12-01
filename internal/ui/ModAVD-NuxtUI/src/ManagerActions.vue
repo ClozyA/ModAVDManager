@@ -1,10 +1,31 @@
-<script setup>
+<script setup lang="ts">
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 
-const controls = shallowRef([])
-const targets = []
+interface ActionDef {
+  id: string
+  icon: string
+  buttonClass: string
+}
+
+interface ActionTarget extends ActionDef {
+  source: HTMLElement
+  element: HTMLSpanElement
+}
+
+interface ActionControl extends ActionTarget {
+  label: string | undefined
+  hidden: boolean
+  disabled: boolean
+  title: string | undefined
+  ariaLabel: string | undefined
+  hasPopup: 'dialog' | 'menu' | 'listbox' | 'tree' | 'grid' | 'true' | 'false' | undefined
+  badge: Element | null
+}
+
+const controls = shallowRef<ActionControl[]>([])
+const targets: ActionTarget[] = []
 const observer = new MutationObserver(refresh)
-const actions = [
+const actions: ActionDef[] = [
   { id: 'createBtn', icon: 'i-lucide-plus', buttonClass: 'btn btn-primary' },
   { id: 'emptyCreate', icon: 'i-lucide-plus', buttonClass: 'btn btn-primary' },
   { id: 'deleteManyBtn', icon: 'i-lucide-trash-2', buttonClass: 'btn btn-secondary' },
@@ -12,16 +33,16 @@ const actions = [
   { id: 'actBtn', icon: 'i-lucide-activity', buttonClass: 'tchip' },
 ]
 
-function refresh() {
+function refresh(): void {
   controls.value = targets.map(({ source, ...target }) => ({
     ...target,
     source,
-    label: source.querySelector('[data-t]')?.textContent.trim(),
+    label: source.querySelector('[data-t]')?.textContent?.trim(),
     hidden: source.hidden,
     disabled: source.getAttribute('aria-disabled') === 'true',
     title: source.title || undefined,
     ariaLabel: source.getAttribute('aria-label') || undefined,
-    hasPopup: source.getAttribute('aria-haspopup') || undefined,
+    hasPopup: (source.getAttribute('aria-haspopup') as ActionControl['hasPopup']) || undefined,
     badge: source.querySelector('.badge:not([hidden])'),
   }))
 }

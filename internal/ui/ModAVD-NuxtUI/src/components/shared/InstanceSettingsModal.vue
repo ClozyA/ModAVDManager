@@ -1,14 +1,21 @@
-<script setup>
+<script setup lang="ts">
 import { computed, ref } from 'vue'
+import type { Instance, ModAVDStore, Orientation, SoundMode } from '../../data/store'
 
-const props = defineProps({
-  open: { type: Boolean, default: false },
-  instance: { type: Object, required: true },
-  store: { type: Object, required: true },
+const props = withDefaults(defineProps<{
+  open?: boolean
+  instance: Instance
+  store: ModAVDStore
+}>(), {
+  open: false,
 })
-const emit = defineEmits(['update:open', 'save'])
 
-const activeTab = ref('hardware')
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+  save: []
+}>()
+
+const activeTab = ref<'hardware' | 'proxy' | 'advanced'>('hardware')
 const tabItems = [
   { label: '硬件与显示', value: 'hardware', icon: 'i-lucide-cpu' },
   { label: '按应用代理', value: 'proxy', icon: 'i-lucide-globe' },
@@ -52,12 +59,12 @@ const dpiOptions = computed(() => {
   ]
 })
 
-const orientationOptions = [
+const orientationOptions: Array<{ label: string; value: Orientation }> = [
   { label: '横屏', value: 'landscape' },
   { label: '竖屏', value: 'portrait' },
 ]
 
-const soundOptions = [
+const soundOptions: Array<{ value: SoundMode; label: string }> = [
   { value: 'off', label: '不开启' },
   { value: 'window', label: '只在带窗口时开启' },
   { value: 'always', label: '一直开启' },

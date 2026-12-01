@@ -8,19 +8,20 @@ const contentSecurityPolicy =
 
 test('renders V1 normal and V1 liquid glass in light/dark mode offline with zero CSP violations', async (t) => {
   const server = await preview({
-    configFile: 'vite.config.js',
+    configFile: 'vite.config.ts',
     preview: { host: '127.0.0.1', port: 0, headers: { 'Content-Security-Policy': contentSecurityPolicy } },
   })
   t.after(() => server.close())
-  const baseUrl = server.resolvedUrls.local[0]
+  const baseUrl = server.resolvedUrls?.local[0]
+  assert.ok(baseUrl, 'Vite preview must expose a local URL')
 
   const browser = await chromium.launch({ channel: 'msedge' })
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(10000)
 
-  const externalRequests = []
-  const scriptErrors = []
+  const externalRequests: string[] = []
+  const scriptErrors: string[] = []
   await page.route('**/*', (route) => {
     if (new URL(route.request().url()).origin === new URL(baseUrl).origin) return route.continue()
     externalRequests.push(route.request().url())
@@ -28,15 +29,17 @@ test('renders V1 normal and V1 liquid glass in light/dark mode offline with zero
   })
   page.on('pageerror', (error) => scriptErrors.push(error.message))
   await page.addInitScript(() => {
-    window.cspViolations = []
+    const win = window as unknown as { cspViolations: string[] }
+    win.cspViolations = []
     document.addEventListener('securitypolicyviolation', (event) => {
-      window.cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`)
+      win.cspViolations.push(`${event.violatedDirective}: ${event.blockedURI}`)
     })
   })
 
-  for (const design of ['v1', 'v1-glass']) {
-    for (const theme of ['light', 'dark']) {
+  for (const design of ['v1', 'v1-glass'] as const) {
+    for (const theme of ['light', 'dark'] as const) {
       const response = await page.goto(`${baseUrl}?design=${design}&theme=${theme}`)
+      assert.ok(response)
       assert.equal(response.status(), 200)
       assert.equal(response.headers()['content-security-policy'], contentSecurityPolicy)
       assert.equal(await page.evaluate(() => document.documentElement.dataset.design), design)
@@ -52,7 +55,7 @@ test('renders V1 normal and V1 liquid glass in light/dark mode offline with zero
   await dialog.getByRole('button', { name: '立即创建实例' }).click()
   await dialog.waitFor({ state: 'hidden' })
 
-  assert.deepEqual(await page.evaluate(() => window.cspViolations), [])
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations), [])
   assert.deepEqual(externalRequests, [])
   assert.deepEqual(scriptErrors, [])
 })

@@ -1,35 +1,47 @@
-<script setup>
+<script setup lang="ts">
 import { onMounted, ref, watchEffect } from 'vue'
 import CreateInstanceModal from './components/shared/CreateInstanceModal.vue'
 import InstanceSettingsModal from './components/shared/InstanceSettingsModal.vue'
 import ManagerSettingsModal from './components/shared/ManagerSettingsModal.vue'
-import { createModAVDStore } from './data/mockState.js'
+import { createModAVDStore, type ActiveView, type DesignVariant, type Instance } from './data/store'
 import V1Atelier from './designs/v1/V1Atelier.vue'
 import V1LiquidGlass from './designs/v1/V1LiquidGlass.vue'
 
 const params = new URLSearchParams(window.location.search)
-const validDesigns = ['v1', 'v1-glass']
+const validDesigns: readonly DesignVariant[] = ['v1', 'v1-glass']
+const validViews: readonly ActiveView[] = ['instances', 'diagnostics', 'activity']
+
+function isDesignVariant(val: string | null): val is DesignVariant {
+  return val !== null && (validDesigns as readonly string[]).includes(val)
+}
+
+function isActiveView(val: string | null): val is ActiveView {
+  return val !== null && (validViews as readonly string[]).includes(val)
+}
+
 const savedDesign = (() => { try { return localStorage.getItem('modavd.design') } catch { return null } })()
 const savedTheme = (() => { try { return localStorage.getItem('modavd.theme') } catch { return null } })()
-const initialDesign = validDesigns.includes(params.get('design'))
-  ? params.get('design')
-  : (validDesigns.includes(savedDesign) ? savedDesign : 'v1-glass')
+const paramDesign = params.get('design')
+const initialDesign: DesignVariant = isDesignVariant(paramDesign)
+  ? paramDesign
+  : (isDesignVariant(savedDesign) ? savedDesign : 'v1-glass')
 const initialTheme = params.has('theme')
   ? params.get('theme') === 'dark'
-  : (savedTheme ? savedTheme === 'dark' : window.matchMedia?.('(prefers-color-scheme: dark)').matches)
-const initialView = ['instances', 'diagnostics', 'activity'].includes(params.get('view')) ? params.get('view') : 'instances'
+  : (savedTheme ? savedTheme === 'dark' : Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches))
+const paramView = params.get('view')
+const initialView: ActiveView = isActiveView(paramView) ? paramView : 'instances'
 const initialDialog = params.get('dialog') || ''
 const cleanChrome = params.get('chrome') === 'clean'
 
-const design = ref(initialDesign)
-const isDark = ref(initialTheme)
-const activeView = ref(initialView)
-const createOpen = ref(initialDialog === 'create')
-const settingsOpen = ref(initialDialog === 'settings')
-const managerSettingsOpen = ref(initialDialog === 'manager-settings')
+const design = ref<DesignVariant>(initialDesign)
+const isDark = ref<boolean>(initialTheme)
+const activeView = ref<ActiveView>(initialView)
+const createOpen = ref<boolean>(initialDialog === 'create')
+const settingsOpen = ref<boolean>(initialDialog === 'settings')
+const managerSettingsOpen = ref<boolean>(initialDialog === 'manager-settings')
 
 const store = createModAVDStore()
-const settingsTarget = ref(store.state.instances[0] || null)
+const settingsTarget = ref<Instance | null>(store.state.instances[0] ?? null)
 
 watchEffect(() => {
   const root = document.documentElement
@@ -43,19 +55,19 @@ watchEffect(() => {
 })
 
 onMounted(() => {
-  store.initLiveBackend()
+  void store.initLiveBackend()
   if (params.has('select')) {
     const idx = Number(params.get('select'))
     if (Number.isFinite(idx)) store.state.selectedIndex = idx
   }
 })
 
-function openSettings(inst) {
+function openSettings(inst: Instance): void {
   settingsTarget.value = inst
   settingsOpen.value = true
 }
 
-const designOptions = [
+const designOptions: Array<{ id: DesignVariant; label: string }> = [
   { id: 'v1', label: '普通版' },
   { id: 'v1-glass', label: '液态玻璃版' },
 ]

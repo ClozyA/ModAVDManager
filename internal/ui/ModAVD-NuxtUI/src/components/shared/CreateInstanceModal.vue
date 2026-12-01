@@ -1,13 +1,20 @@
-<script setup>
+<script setup lang="ts">
 import { computed, reactive } from 'vue'
+import type { CreateInstancePayload, ModAVDStore, Orientation, SoundMode } from '../../data/store'
 
-const props = defineProps({
-  open: { type: Boolean, default: false },
-  store: { type: Object, required: true },
+const props = withDefaults(defineProps<{
+  open?: boolean
+  store: ModAVDStore
+}>(), {
+  open: false,
 })
-const emit = defineEmits(['update:open', 'create'])
 
-const form = reactive({
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+  create: [payload: CreateInstancePayload]
+}>()
+
+const form = reactive<CreateInstancePayload>({
   title: '',
   memoryMb: 6144,
   cpu: 6,
@@ -58,18 +65,18 @@ const dpiOptions = computed(() => {
   ]
 })
 
-const orientationOptions = [
+const orientationOptions: Array<{ label: string; value: Orientation }> = [
   { label: '横屏', value: 'landscape' },
   { label: '竖屏', value: 'portrait' },
 ]
 
-const soundOptions = [
+const soundOptions: Array<{ value: SoundMode; label: string }> = [
   { value: 'off', label: '不开启' },
   { value: 'window', label: '只在带窗口时开启' },
   { value: 'always', label: '一直开启' },
 ]
 
-const vulkanBadge = computed(() => {
+const vulkanBadge = computed<{ text: string; color: 'primary' | 'warning' | 'neutral' }>(() => {
   const s = props.store.state
   if (s.vulkanSummary) {
     return {
@@ -83,7 +90,7 @@ const vulkanBadge = computed(() => {
   return { text: '正在探测显卡…', color: 'neutral' }
 })
 
-function submit() {
+function submit(): void {
   emit('create', { ...form })
   form.title = ''
   emit('update:open', false)

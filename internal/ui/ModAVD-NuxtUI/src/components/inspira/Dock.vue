@@ -1,16 +1,25 @@
-<script setup>
+<script setup lang="ts">
 import { ref } from 'vue'
 
-defineProps({
-  items: {
-    type: Array,
-    required: true, // [{ id, label, icon, badge, active }]
-  },
-})
-const emit = defineEmits(['select'])
+export interface DockItem {
+  id: string
+  label: string
+  icon: string
+  badge?: number
+  active: boolean
+}
+
+defineProps<{
+  items: DockItem[]
+}>()
+
+const emit = defineEmits<{
+  select: [id: string]
+}>()
+
 const hoveredIndex = ref(-1)
 
-function scaleClass(idx) {
+function scaleClass(idx: number): string {
   if (hoveredIndex.value === -1) return 'scale-100'
   const dist = Math.abs(hoveredIndex.value - idx)
   if (dist === 0) return 'scale-115 -translate-y-1'

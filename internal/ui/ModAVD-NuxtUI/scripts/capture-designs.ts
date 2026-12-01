@@ -3,6 +3,11 @@ import { join, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 
+interface CspRecord {
+  target: string
+  viol: string[]
+}
+
 const outDir = resolve(process.argv[2] || './screenshots')
 mkdirSync(outDir, { recursive: true })
 
@@ -10,7 +15,7 @@ const contentSecurityPolicy =
   "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 const designs = (process.argv[3] || 'v1,v1-glass').split(',').filter(Boolean)
-const themes = ['light', 'dark']
+const themes: Array<'light' | 'dark'> = ['light', 'dark']
 const views = [
   { key: 'instances', query: 'view=instances' },
   { key: 'create', query: 'view=instances&dialog=create' },
@@ -21,7 +26,7 @@ const views = [
 ]
 
 const server = await preview({
-  configFile: 'vite.config.js',
+  configFile: 'vite.config.ts',
   preview: {
     host: '127.0.0.1',
     port: 0,
@@ -29,14 +34,15 @@ const server = await preview({
   },
 })
 
-const baseUrl = server.resolvedUrls.local[0]
+const baseUrl = server.resolvedUrls?.local[0]
+if (!baseUrl) throw new Error('Vite preview did not expose a local URL')
 const browser = await chromium.launch({ channel: 'msedge' })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
 page.setDefaultTimeout(12000)
 
-const errors = []
-const externalRequests = []
-const cspViolations = []
+const errors: string[] = []
+const externalRequests: string[] = []
+const cspViolations: CspRecord[] = []
 
 await page.route('**/*', (route) => {
   if (new URL(route.request().url()).origin === new URL(baseUrl).origin) return route.continue()
@@ -45,9 +51,10 @@ await page.route('**/*', (route) => {
 })
 page.on('pageerror', (err) => errors.push(err.message))
 await page.addInitScript(() => {
-  window.__csp = []
+  const win = window as unknown as { __csp: string[] }
+  win.__csp = []
   document.addEventListener('securitypolicyviolation', (e) => {
-    window.__csp.push(`${e.violatedDirective}: ${e.blockedURI}`)
+    win.__csp.push(`${e.violatedDirective}: ${e.blockedURI}`)
   })
 })
 
@@ -61,9 +68,8 @@ try {
         if (!res || res.status() !== 200) {
           throw new Error(`Failed to load ${target}: status ${res?.status()}`)
         }
-        // Let fonts, SVG icons, and canvas FlickeringGrid render cleanly
         await page.waitForTimeout(350)
-        const viol = await page.evaluate(() => window.__csp || [])
+        const viol = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp || [])
         if (viol.length) cspViolations.push({ target, viol })
 
         const filename = `${design}-${view.key}-${theme}.png`

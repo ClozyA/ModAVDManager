@@ -1,13 +1,24 @@
-<script setup>
+<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import type { Instance, SceneKey } from '../../data/store'
 import DotPattern from '../inspira/DotPattern.vue'
 
-const props = defineProps({
-  instance: { type: Object, required: true },
-  compact: { type: Boolean, default: false },
+interface ScenePalette {
+  bg1: string
+  bg2: string
+  accent: string
+  accent2: string
+  hud: string
+}
+
+const props = withDefaults(defineProps<{
+  instance: Instance
+  compact?: boolean
+}>(), {
+  compact: false,
 })
 
-const paletteMap = {
+const paletteMap: Record<Exclude<SceneKey, ''>, ScenePalette> = {
   arknights: { bg1: '#0f172a', bg2: '#1e293b', accent: '#38bdf8', accent2: '#f97316', hud: 'PRTS AUTO · 1-7' },
   starrail: { bg1: '#140f2d', bg2: '#241b4b', accent: '#a78bfa', accent2: '#facc15', hud: 'AUTO BATTLE · x2' },
   portrait_game: { bg1: '#181028', bg2: '#2d1c47', accent: '#f472b6', accent2: '#38bdf8', hud: 'STAGE 14-8' },
@@ -21,7 +32,7 @@ watch(() => props.instance.shotUrl, () => {
   shotFailed.value = false
 })
 
-const scene = computed(() => (props.instance.scene ? paletteMap[props.instance.scene] || null : null))
+const scene = computed<ScenePalette | null>(() => (props.instance.scene ? paletteMap[props.instance.scene] ?? null : null))
 const isPortrait = computed(() => props.instance.config.orientation === 'portrait')
 </script>
 

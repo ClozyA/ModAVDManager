@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright-core'
+import { chromium, type Locator } from 'playwright-core'
 
 test('Nuxt UI controls drive the original manager against its development mock', async (t) => {
-  const url = new URL(process.env.MODAVD_MANAGER_URL)
+  const managerUrl = process.env.MODAVD_MANAGER_URL
+  assert.ok(managerUrl, 'MODAVD_MANAGER_URL must be set')
+  const url = new URL(managerUrl)
   assert.equal(url.hostname, '127.0.0.1')
   url.searchParams.set('mock', 'normal')
 
@@ -11,14 +13,16 @@ test('Nuxt UI controls drive the original manager against its development mock',
   t.after(() => browser.close())
   const page = await browser.newPage()
   page.setDefaultTimeout(12000)
-  const pageErrors = []
+  const pageErrors: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
   await page.addInitScript(() => {
-    window.cspViolations = []
-    addEventListener('securitypolicyviolation', (event) => window.cspViolations.push(event.violatedDirective))
+    const win = window as unknown as { cspViolations: string[] }
+    win.cspViolations = []
+    addEventListener('securitypolicyviolation', (event) => win.cspViolations.push(event.violatedDirective))
   })
 
   const response = await page.goto(url.href)
+  assert.ok(response)
   assert.equal(response.status(), 200)
   assert.equal(await page.title(), 'ModAVD-NuxtUI')
   const cards = page.locator('#grid article.card:not(.skel)')
@@ -26,17 +30,18 @@ test('Nuxt UI controls drive the original manager against its development mock',
   assert.ok(await cards.count())
 
   const toolbarButtons = ['updChip', 'actBtn', 'deleteManyBtn', 'createBtn']
-  async function checkPalette() {
-    const palette = await page.waitForFunction((ids) => {
-      const paint = (button) => {
+  async function checkPalette(): Promise<string[][]> {
+    const palette = await page.waitForFunction((ids: string[]) => {
+      const paint = (button: Element | null) => {
+        if (!button) return ['', '', '']
         const style = getComputedStyle(button)
         return [style.backgroundColor, style.color, style.borderTopColor]
       }
       const expected = ids.map((id) => paint(document.getElementById(id)))
       const actual = ids.map((id) => paint(document.querySelector(`[data-nuxt-action="${id}"]`)))
-      return JSON.stringify(expected) === JSON.stringify(actual) && actual
+      return JSON.stringify(expected) === JSON.stringify(actual) ? actual : false
     }, toolbarButtons)
-    return palette.jsonValue()
+    return (await palette.jsonValue()) as string[][]
   }
 
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
@@ -56,7 +61,7 @@ test('Nuxt UI controls drive the original manager against its development mock',
   await page.getByRole('radio', { name: '卡片', exact: true }).click()
   await page.locator('#grid:not(.is-list)').waitFor()
 
-  const close = async (dialog) => {
+  const close = async (dialog: Locator): Promise<void> => {
     await dialog.locator('.dlg-x').click()
     await dialog.waitFor({ state: 'hidden' })
   }
@@ -102,5 +107,5 @@ test('Nuxt UI controls drive the original manager against its development mock',
   await renamed.waitFor({ state: 'hidden' })
 
   assert.deepEqual(pageErrors, [])
-  assert.deepEqual(await page.evaluate(() => window.cspViolations), [])
+  assert.deepEqual(await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations), [])
 })

@@ -1,14 +1,19 @@
-<script setup>
-defineProps({
-  colorFrom: { type: String, default: '#f07060' },
-  colorTo: { type: String, default: '#f59e0b' },
-  borderWidth: { type: Number, default: 2 },
-  roundedClass: { type: String, default: 'rounded-2xl' },
+<script setup lang="ts">
+withDefaults(defineProps<{
+  colorFrom?: string
+  colorTo?: string
+  borderWidth?: number
+  roundedClass?: string
+}>(), {
+  colorFrom: '#f07060',
+  colorTo: '#f59e0b',
+  borderWidth: 2,
+  roundedClass: 'rounded-2xl',
 })
 </script>
 
 <template>
-  <div class="relative isolate p-[1.5px] overflow-hidden" :class="roundedClass">
+  <div class="relative isolate overflow-hidden p-[1.5px]" :class="roundedClass">
     <div
       class="pointer-events-none absolute -inset-[100%] inspira-beam-rotator opacity-90"
       :style="{

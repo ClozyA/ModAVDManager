@@ -1,11 +1,18 @@
-<script setup>
-defineProps({
-  icon: { type: String, default: 'i-lucide-plus' },
-  label: { type: String, required: true },
-  shimmerFrom: { type: String, default: '' },
-  size: { type: String, default: 'md' },
+<script setup lang="ts">
+withDefaults(defineProps<{
+  icon?: string
+  label: string
+  shimmerFrom?: string
+  size?: 'sm' | 'md'
+}>(), {
+  icon: 'i-lucide-plus',
+  shimmerFrom: '',
+  size: 'md',
 })
-defineEmits(['click'])
+
+const emit = defineEmits<{
+  click: [event: MouseEvent]
+}>()
 </script>
 
 <template>
@@ -16,7 +23,7 @@ defineEmits(['click'])
     :style="{
       background: shimmerFrom || 'linear-gradient(135deg, var(--ui-color-primary-500), var(--ui-color-primary-600))',
     }"
-    @click="$emit('click', $event)"
+    @click="emit('click', $event)"
   >
     <span
       class="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/30 to-transparent inspira-shimmer-glint"

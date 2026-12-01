@@ -1,17 +1,20 @@
-<script setup>
+<script setup lang="ts">
 import { ref } from 'vue'
 
-defineProps({
-  spotlightColor: { type: String, default: 'rgba(232, 100, 82, 0.14)' },
-  roundedClass: { type: String, default: 'rounded-2xl' },
+withDefaults(defineProps<{
+  spotlightColor?: string
+  roundedClass?: string
+}>(), {
+  spotlightColor: 'rgba(232, 100, 82, 0.14)',
+  roundedClass: 'rounded-2xl',
 })
 
-const cardRef = ref(null)
+const cardRef = ref<HTMLElement | null>(null)
 const mouseX = ref(160)
 const mouseY = ref(80)
 const hovering = ref(false)
 
-function onMove(e) {
+function onMove(e: MouseEvent): void {
   const rect = cardRef.value?.getBoundingClientRect()
   if (!rect) return
   mouseX.value = e.clientX - rect.left

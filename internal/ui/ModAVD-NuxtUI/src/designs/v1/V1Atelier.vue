@@ -1,19 +1,33 @@
-<script setup>
+<script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui'
 import { computed, ref, watch } from 'vue'
 import brandIcon from '../../../../web/assets/icon-48.png'
 import BorderBeam from '../../components/inspira/BorderBeam.vue'
 import CardSpotlight from '../../components/inspira/CardSpotlight.vue'
-import Dock from '../../components/inspira/Dock.vue'
+import Dock, { type DockItem } from '../../components/inspira/Dock.vue'
 import NumberTicker from '../../components/inspira/NumberTicker.vue'
 import ShimmerButton from '../../components/inspira/ShimmerButton.vue'
 import ScreenPreview from '../../components/shared/ScreenPreview.vue'
+import type { ActiveView, DiagnosticItem, Instance, InstanceStatus, ModAVDStore } from '../../data/store'
 
-const props = defineProps({
-  store: { type: Object, required: true },
-  isDark: { type: Boolean, default: false },
-  activeView: { type: String, default: 'instances' },
+type BadgeColor = 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'error' | 'neutral'
+
+const props = withDefaults(defineProps<{
+  store: ModAVDStore
+  isDark?: boolean
+  activeView?: ActiveView
+}>(), {
+  isDark: false,
+  activeView: 'instances',
 })
-const emit = defineEmits(['toggle-theme', 'update:activeView', 'open-create', 'open-settings', 'open-manager-settings'])
+
+const emit = defineEmits<{
+  'toggle-theme': []
+  'update:activeView': [view: ActiveView]
+  'open-create': []
+  'open-settings': [inst: Instance]
+  'open-manager-settings': []
+}>()
 
 const {
   state, stats, filteredInstances,
@@ -24,7 +38,7 @@ const copiedIndex = ref(-1)
 // #368: collapsible check items (default collapsed when all checks pass, expanded if any check fails)
 const checksExpanded = ref(false)
 watch(
-  () => [state.checkLoaded, stats.value.allChecksPass, stats.value.totalChecks],
+  () => [state.checkLoaded, stats.value.allChecksPass, stats.value.totalChecks] as const,
   ([loaded, allPass, total]) => {
     if (loaded && total > 0) checksExpanded.value = !allPass
   },
@@ -52,7 +66,7 @@ const queueSubtitle = computed(() => {
   return '项进行中 · 暂无异常告警'
 })
 
-const checkSummary = computed(() => {
+const checkSummary = computed<{ title: string; sub: string; badge: string; color: BadgeColor; icon: string }>(() => {
   if (!state.checkLoaded) {
     return {
       title: '正在检查这台电脑的运行环境…',
@@ -90,13 +104,13 @@ const checkSummary = computed(() => {
   }
 })
 
-const sseMeta = computed(() => {
+const sseMeta = computed<{ label: string; color: BadgeColor }>(() => {
   if (state.sseConnected) return { label: 'SSE 已连接', color: 'success' }
   if (state.mockMode) return { label: '演示模式', color: 'info' }
   return { label: 'SSE 未连接', color: 'neutral' }
 })
 
-const dockItems = computed(() => [
+const dockItems = computed<DockItem[]>(() => [
   { id: 'instances', label: '实例工作台', icon: 'i-lucide-layout-grid', badge: stats.value.online || undefined, active: props.activeView === 'instances' },
   { id: 'diagnostics', label: '问题反馈', icon: 'i-lucide-life-buoy', badge: stats.value.missingOptional || undefined, active: props.activeView === 'diagnostics' },
   { id: 'activity', label: '活动日志', icon: 'i-lucide-activity', badge: stats.value.runningJobs || undefined, active: props.activeView === 'activity' },
@@ -104,13 +118,13 @@ const dockItems = computed(() => [
   { id: 'create', label: '新建实例', icon: 'i-lucide-plus', active: false },
 ])
 
-function onDockSelect(id) {
+function onDockSelect(id: string): void {
   if (id === 'create') emit('open-create')
   else if (id === 'manager-settings') emit('open-manager-settings')
-  else emit('update:activeView', id)
+  else if (id === 'instances' || id === 'diagnostics' || id === 'activity') emit('update:activeView', id)
 }
 
-function copyAdb(inst) {
+function copyAdb(inst: Instance): void {
   navigator.clipboard?.writeText(inst.adb).catch(() => {})
   copiedIndex.value = inst.index
   setTimeout(() => {
@@ -118,29 +132,29 @@ function copyAdb(inst) {
   }, 1500)
 }
 
-function statusMeta(status) {
+function statusMeta(status: InstanceStatus): { label: string; color: BadgeColor; dot: string } {
   if (status === 'online') return { label: '运行中', color: 'success', dot: 'bg-emerald-500' }
   if (status === 'starting') return { label: '开机中', color: 'warning', dot: 'bg-amber-500' }
   return { label: '已关机', color: 'neutral', dot: 'bg-stone-400' }
 }
 
-function checkItemBadge(item) {
+function checkItemBadge(item: DiagnosticItem): { label: string; color: BadgeColor } {
   if (item.ok) return { label: '通过', color: 'success' }
   if (item.unknown) return { label: '待确认', color: 'neutral' }
   if (item.blocking) return { label: '未通过', color: 'error' }
   return { label: '提醒', color: 'warning' }
 }
 
-function menuItems(inst) {
+function menuItems(inst: Instance): DropdownMenuItem[][] {
   return [
     [
       // #369: gear icon for settings
       { label: '实例设置…', icon: 'i-lucide-settings', onSelect: () => emit('open-settings', inst) },
-      { label: '回收磁盘空间', icon: 'i-lucide-hard-drive', onSelect: () => trimDisk(inst) },
+      { label: '回收磁盘空间', icon: 'i-lucide-hard-drive', onSelect: () => { void trimDisk(inst) } },
     ],
     [
       // #370: force stop warning hint
-      { label: '强制关机（除非卡死，不建议用）', icon: 'i-lucide-zap', color: 'error', onSelect: () => togglePower(inst, true) },
+      { label: '强制关机（除非卡死，不建议用）', icon: 'i-lucide-zap', color: 'error', onSelect: () => { void togglePower(inst, true) } },
     ],
   ]
 }
