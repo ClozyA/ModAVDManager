@@ -44,3 +44,4 @@ jobs:
           if ($code -eq 0 -or $output -notmatch 'expected retention marker' -or $output -notmatch 'purge changed retained guest data') {
             throw 'The regression test did not detect deletion after failed e2fsck'
           }
+          exit 0
