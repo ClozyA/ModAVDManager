@@ -1,0 +1,227 @@
+<script setup>
+import { computed, ref } from 'vue'
+
+const props = defineProps({
+  open: { type: Boolean, default: false },
+  instance: { type: Object, required: true },
+  store: { type: Object, required: true },
+})
+const emit = defineEmits(['update:open', 'save'])
+
+const activeTab = ref('hardware')
+const tabItems = [
+  { label: '硬件与显示', value: 'hardware', icon: 'i-lucide-cpu' },
+  { label: '按应用代理', value: 'proxy', icon: 'i-lucide-globe' },
+  { label: '生态与存储', value: 'advanced', icon: 'i-lucide-hard-drive' },
+]
+
+const memoryOptions = [
+  { label: '3 GB', value: 3072 },
+  { label: '4 GB', value: 4096 },
+  { label: '5 GB', value: 5120 },
+  { label: '6 GB', value: 6144 },
+  { label: '8 GB', value: 8192 },
+]
+
+const cpuOptions = [
+  { label: '2 核', value: 2 },
+  { label: '4 核', value: 4 },
+  { label: '6 核', value: 6 },
+]
+
+const fpsOptions = [
+  { label: '30 Hz', value: 30 },
+  { label: '60 Hz', value: 60 },
+]
+
+const resOptions = [
+  { label: '720p (1280×720)', value: 720 },
+  { label: '1080p (1920×1080)', value: 1080 },
+]
+
+const dpiOptions = computed(() => {
+  const autoVal = props.instance.config.resolution === 1080 ? 280 : 240
+  return [
+    { label: `DPI 自动（${autoVal}）`, value: 0 },
+    { label: '160 DPI', value: 160 },
+    { label: '240 DPI', value: 240 },
+    { label: '280 DPI', value: 280 },
+    { label: '320 DPI', value: 320 },
+    { label: '400 DPI', value: 400 },
+    { label: '480 DPI', value: 480 },
+  ]
+})
+
+const orientationOptions = [
+  { label: '横屏', value: 'landscape' },
+  { label: '竖屏', value: 'portrait' },
+]
+
+const soundOptions = [
+  { value: 'off', label: '不开启' },
+  { value: 'window', label: '只在带窗口时开启' },
+  { value: 'always', label: '一直开启' },
+]
+
+const diskPercent = computed(() => {
+  const total = props.instance.disk.totalGb
+  if (!total || total <= 0) return 0
+  return Math.min(100, Math.round((props.instance.disk.usedGb / total) * 100))
+})
+</script>
+
+<template>
+  <UModal
+    :open="open"
+    :title="`实例设置 · ${instance.title} · ${instance.name}`"
+    :description="`ADB ${instance.adb} · 硬件与显示参数修改将在下次开机生效`"
+    :ui="{
+      overlay: 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs',
+      content: 'z-50 sm:max-w-2xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
+    }"
+    @update:open="emit('update:open', $event)"
+  >
+    <template #body>
+      <div class="space-y-4">
+        <UTabs v-model="activeTab" :items="tabItems" :content="false" class="w-full" />
+
+        <!-- Hardware & Display (#360, #372, #373, #374, #375 — no language/timezone rows) -->
+        <div v-if="activeTab === 'hardware'" class="space-y-4">
+          <UFormField label="显示名称">
+            <UInput v-model="instance.title" size="sm" class="w-full" />
+          </UFormField>
+
+          <!-- #375: Memory / CPU / FPS in one row -->
+          <div class="space-y-1.5">
+            <span class="text-xs font-semibold text-(--ui-text-highlighted)">性能配置（内存 / CPU / 帧率）</span>
+            <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <USelect v-model="instance.config.memoryMb" :items="memoryOptions" size="sm" class="w-full" />
+              <USelect v-model="instance.config.cpu" :items="cpuOptions" size="sm" class="w-full" />
+              <USelect v-model="instance.config.fps" :items="fpsOptions" size="sm" class="w-full" />
+            </div>
+          </div>
+
+          <!-- #374 + #360: Resolution / DPI / Orientation in one row -->
+          <div class="space-y-1.5">
+            <span class="text-xs font-semibold text-(--ui-text-highlighted)">画面显示（分辨率 / DPI / 方向）</span>
+            <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              <USelect v-model="instance.config.resolution" :items="resOptions" size="sm" class="w-full" />
+              <USelect v-model="instance.config.dpiSetting" :items="dpiOptions" size="sm" class="w-full" />
+              <USelect v-model="instance.config.orientation" :items="orientationOptions" size="sm" class="w-full" />
+            </div>
+            <p class="text-[11px] text-(--ui-text-muted)">下次开机生效；自动化工具里的分辨率也要跟着改。</p>
+          </div>
+
+          <!-- Balanced Bottom Two-Column Cards -->
+          <div class="grid gap-4 sm:grid-cols-2">
+            <!-- #373: Sound 3-way options -->
+            <div class="flex flex-col justify-between rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
+              <div>
+                <div class="mb-2.5 flex items-center justify-between">
+                  <span class="text-xs font-semibold text-(--ui-text-highlighted)">声音输出</span>
+                  <UBadge color="neutral" variant="soft" size="xs">三档可选</UBadge>
+                </div>
+                <div class="grid grid-cols-1 gap-1.5">
+                  <UButton
+                    v-for="opt in soundOptions"
+                    :key="opt.value"
+                    size="xs"
+                    :color="instance.config.sound === opt.value ? 'primary' : 'neutral'"
+                    :variant="instance.config.sound === opt.value ? 'solid' : 'outline'"
+                    :label="opt.label"
+                    block
+                    @click="instance.config.sound = opt.value"
+                  />
+                </div>
+              </div>
+              <p class="mt-2.5 text-[11px] text-(--ui-text-muted)">无头脚本开机不开声卡可明显降低 CPU 占用。</p>
+            </div>
+
+            <!-- Right Box: Runtime & Graphics Toggles -->
+            <div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
+              <div class="mb-2.5 flex items-center justify-between">
+                <span class="text-xs font-semibold text-(--ui-text-highlighted)">运行行为与图形</span>
+                <UBadge color="neutral" variant="soft" size="xs">下次开机生效</UBadge>
+              </div>
+              <div class="divide-y divide-(--ui-border)">
+                <div class="flex items-center justify-between gap-3 py-2.5 first:pt-0">
+                  <div class="min-w-0">
+                    <p class="text-xs font-medium text-(--ui-text-highlighted)">应用保活</p>
+                    <p class="text-[11px] text-(--ui-text-muted)">后台挂机时防止系统清理进程</p>
+                  </div>
+                  <USwitch v-model="instance.config.appKeepalive" />
+                </div>
+                <div class="flex items-center justify-between gap-3 py-2.5 last:pb-0">
+                  <div class="min-w-0">
+                    <p class="text-xs font-medium text-(--ui-text-highlighted)">报告 GLES 3.2</p>
+                    <p class="text-[11px] text-(--ui-text-muted)">当前状态由后端同步（需关机后独立切换）</p>
+                  </div>
+                  <UBadge :color="instance.gles32 ? 'primary' : 'neutral'" variant="soft" size="xs">
+                    {{ instance.gles32 ? '已开启' : '未开启' }}
+                  </UBadge>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Per-App Proxy Tab (read-only status synced from backend) -->
+        <div v-else-if="activeTab === 'proxy'" class="space-y-3">
+          <div class="flex items-center justify-between rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
+            <div>
+              <p class="text-sm font-medium text-(--ui-text-highlighted)">按应用透明代理 (modavd-proxyd)</p>
+              <p class="text-xs text-(--ui-text-muted)">
+                {{ instance.proxy.summary || (instance.proxy.enabled ? '已启用' : '当前未启用按应用代理') }}
+              </p>
+            </div>
+            <UBadge :color="instance.proxy.enabled ? (instance.proxy.health === 'err' ? 'error' : 'success') : 'neutral'" variant="soft" size="sm">
+              {{ instance.proxy.enabled ? (instance.proxy.health === 'err' ? '异常' : '已启用') : '未启用' }}
+            </UBadge>
+          </div>
+          <UFormField label="当前代理服务器地址">
+            <UInput :model-value="instance.proxy.server || '未配置'" readonly class="w-full font-mono" />
+          </UFormField>
+          <p class="text-[11px] text-(--ui-text-muted)">
+            代理包名选择与探测编辑器暂未迁移至新版界面，如需修改规则请使用 CLI（<code class="font-mono">modavd proxy</code>）。
+          </p>
+        </div>
+
+        <!-- Storage & Ecosystem Tab -->
+        <div v-else class="space-y-3">
+          <div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-medium text-(--ui-text-highlighted)">数据盘占用（{{ instance.config.diskMode === 'auto' ? '自动扩盘' : '手动固定' }}）</span>
+              <span class="font-mono text-(--ui-text-muted)">{{ instance.disk.usedGb }} GB / {{ instance.disk.totalGb }} GB</span>
+            </div>
+            <UProgress class="mt-2" :model-value="diskPercent" :color="instance.disk.low ? 'warning' : 'primary'" />
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <UButton
+              color="neutral"
+              variant="soft"
+              icon="i-lucide-hard-drive"
+              label="回收空闲磁盘空间 (fstrim)"
+              size="sm"
+              @click="store.trimDisk(instance)"
+            />
+            <UButton
+              color="neutral"
+              variant="soft"
+              icon="i-lucide-store"
+              :label="instance.playStore ? '移除 Google Play 商店' : '补全 Google Play 商店'"
+              size="sm"
+              @click="store.togglePlayStore(instance)"
+            />
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <template #footer>
+      <div class="flex w-full justify-end gap-2">
+        <UButton color="neutral" variant="ghost" label="关闭" @click="emit('update:open', false)" />
+        <UButton color="primary" icon="i-lucide-check" label="保存设置" @click="emit('save'); emit('update:open', false)" />
+      </div>
+    </template>
+  </UModal>
+</template>

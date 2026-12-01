@@ -1,2 +1,255 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--ui-bg);
+    color: var(--ui-text);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Inspira UI keyframes (pure CSS, CSP style-src 'self' compliant) */
+@keyframes border-beam-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+@keyframes aurora-drift {
+  0% {
+    background-position: 0% 50%, 50% 50%;
+  }
+  50% {
+    background-position: 100% 50%, 0% 50%;
+  }
+  100% {
+    background-position: 0% 50%, 50% 50%;
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+
+.inspira-beam-rotator {
+  animation: border-beam-spin 6s linear infinite;
+}
+
+.inspira-shimmer-glint {
+  animation: shimmer-sweep 2.8s ease-in-out infinite;
+}
+
+.inspira-aurora-layer {
+  background-size: 260% 200%, 200% 200%;
+  animation: aurora-drift 18s ease-in-out infinite;
+}
+
+.inspira-pulse-ring {
+  animation: pulse-ring 2.2s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+}
+
+/* ==========================================================================
+   Liquid Glass Optical Surfaces (Warm Atelier — Light & Dark, CSP-safe)
+   ========================================================================== */
+.liquid-canvas-light {
+  background-color: #f3ece4;
+  background-image:
+    radial-gradient(ellipse 52% 46% at 12% 8%, rgba(255, 146, 118, 0.42), transparent 68%),
+    radial-gradient(ellipse 48% 44% at 86% 12%, rgba(253, 200, 128, 0.46), transparent 68%),
+    radial-gradient(ellipse 46% 42% at 72% 82%, rgba(244, 152, 168, 0.32), transparent 66%),
+    radial-gradient(ellipse 50% 45% at 18% 85%, rgba(162, 208, 255, 0.34), transparent 68%);
+}
+
+.liquid-canvas-dark {
+  background-color: #110d0c;
+  background-image:
+    radial-gradient(ellipse 52% 46% at 14% 10%, rgba(232, 100, 82, 0.32), transparent 66%),
+    radial-gradient(ellipse 48% 42% at 86% 14%, rgba(245, 158, 11, 0.22), transparent 66%),
+    radial-gradient(ellipse 46% 42% at 76% 84%, rgba(168, 85, 247, 0.18), transparent 66%),
+    radial-gradient(ellipse 48% 44% at 16% 86%, rgba(56, 189, 248, 0.16), transparent 68%);
+}
+
+.liquid-glass {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.64) 0%,
+    rgba(255, 251, 246, 0.44) 55%,
+    rgba(255, 246, 238, 0.54) 100%
+  );
+  backdrop-filter: blur(26px) saturate(195%) brightness(1.05);
+  -webkit-backdrop-filter: blur(26px) saturate(195%) brightness(1.05);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow:
+    inset 0 1.5px 0 0 rgba(255, 255, 255, 0.88),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1.5px 0 0 rgba(168, 114, 88, 0.12),
+    0 14px 36px -12px rgba(74, 44, 37, 0.16),
+    0 2px 6px rgba(74, 44, 37, 0.05);
+}
+
+.liquid-glass::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.5) 0%,
+    rgba(255, 255, 255, 0.1) 34%,
+    transparent 58%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  z-index: 0;
+}
+
+.dark .liquid-glass {
+  background: linear-gradient(
+    145deg,
+    rgba(46, 36, 32, 0.56) 0%,
+    rgba(28, 22, 20, 0.46) 55%,
+    rgba(38, 30, 27, 0.54) 100%
+  );
+  backdrop-filter: blur(28px) saturate(185%) brightness(1.08);
+  -webkit-backdrop-filter: blur(28px) saturate(185%) brightness(1.08);
+  border: 1px solid rgba(255, 236, 222, 0.16);
+  box-shadow:
+    inset 0 1.5px 0 0 rgba(255, 240, 228, 0.26),
+    inset 1px 0 0 0 rgba(255, 240, 228, 0.12),
+    inset 0 -1.5px 0 0 rgba(0, 0, 0, 0.42),
+    0 20px 44px -14px rgba(0, 0, 0, 0.56),
+    0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+.dark .liquid-glass::before {
+  background: linear-gradient(
+    132deg,
+    rgba(255, 242, 232, 0.14) 0%,
+    rgba(255, 242, 232, 0.03) 34%,
+    transparent 58%,
+    rgba(247, 135, 114, 0.08) 100%
+  );
+}
+
+.liquid-glass-pill {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 250, 245, 0.48) 100%
+  );
+  backdrop-filter: blur(28px) saturate(210%);
+  -webkit-backdrop-filter: blur(28px) saturate(210%);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow:
+    inset 0 1.5px 0 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 0 rgba(140, 92, 72, 0.12),
+    0 18px 42px -12px rgba(74, 44, 37, 0.22),
+    0 2px 8px rgba(74, 44, 37, 0.08);
+}
+
+.dark .liquid-glass-pill {
+  background: linear-gradient(
+    180deg,
+    rgba(52, 41, 36, 0.66) 0%,
+    rgba(28, 22, 19, 0.56) 100%
+  );
+  border: 1px solid rgba(255, 238, 224, 0.2);
+  box-shadow:
+    inset 0 1.5px 0 0 rgba(255, 242, 230, 0.3),
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.48),
+    0 22px 48px -12px rgba(0, 0, 0, 0.66),
+    0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.liquid-glass-chip {
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.dark .liquid-glass-chip {
+  background: rgba(255, 238, 226, 0.08);
+  border: 1px solid rgba(255, 238, 226, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 242, 232, 0.16);
+}
+
+.liquid-coral-pill {
+  background: linear-gradient(135deg, rgba(242, 114, 96, 0.92), rgba(224, 82, 64, 0.94));
+  border: 1px solid rgba(255, 220, 210, 0.48);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.45),
+    0 8px 22px -6px rgba(232, 100, 82, 0.52);
+}
+
+/* Opaque Elevated Modal Styling on [data-design="v1-glass"] (no bleed-through behind dialogs) */
+:root[data-design="v1-glass"] [role="dialog"] {
+  background: #fffdfa !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(230, 214, 200, 0.95) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 28px 64px -16px rgba(74, 44, 37, 0.28) !important;
+}
+
+:root[data-design="v1-glass"].dark [role="dialog"] {
+  background: #1e1714 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 232, 214, 0.18) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 228, 0.14),
+    0 32px 72px -16px rgba(0, 0, 0, 0.78) !important;
+}
+
+/* Crisp custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ui-text-muted) 28%, transparent);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ui-text-muted) 48%, transparent);
+}

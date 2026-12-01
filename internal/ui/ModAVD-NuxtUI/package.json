@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5177 --strictPort",
     "build": "vite build",
+    "build:standalone": "vite build --mode standalone",
     "build:manager": "vite build --mode manager",
     "test:manager": "node --test test/manager.test.js",
     "test": "pnpm run build && node --test test/smoke.test.js"

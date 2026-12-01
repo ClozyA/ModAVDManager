@@ -1,23 +1,172 @@
+/* Complete static color tokens for Nuxt UI v4 (CSP style-src 'self' safe)
+   Supports Light + Dark mode for V1 Warm Atelier (Normal & Liquid Glass). */
+
 @layer theme {
-  :root {
-    --ui-color-neutral-50: var(--color-slate-50);
-    --ui-color-neutral-100: var(--color-slate-100);
-    --ui-color-neutral-200: var(--color-slate-200);
-    --ui-color-neutral-300: var(--color-slate-300);
-    --ui-color-neutral-400: var(--color-slate-400);
-    --ui-color-neutral-500: var(--color-slate-500);
-    --ui-color-neutral-600: var(--color-slate-600);
-    --ui-color-neutral-700: var(--color-slate-700);
-    --ui-color-neutral-800: var(--color-slate-800);
-    --ui-color-neutral-900: var(--color-slate-900);
-    --ui-primary: var(--color-blue-600);
-    --ui-error: var(--color-red-600);
-    --ui-success: var(--color-green-700);
+  :root,
+  :host {
+    --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+    --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+    --ui-radius: 0.275rem;
+
+    --ui-color-secondary-50: var(--color-indigo-50);
+    --ui-color-secondary-100: var(--color-indigo-100);
+    --ui-color-secondary-200: var(--color-indigo-200);
+    --ui-color-secondary-300: var(--color-indigo-300);
+    --ui-color-secondary-400: var(--color-indigo-400);
+    --ui-color-secondary-500: var(--color-indigo-500);
+    --ui-color-secondary-600: var(--color-indigo-600);
+    --ui-color-secondary-700: var(--color-indigo-700);
+    --ui-color-secondary-800: var(--color-indigo-800);
+    --ui-color-secondary-900: var(--color-indigo-900);
+    --ui-color-secondary-950: var(--color-indigo-950);
+
+    --ui-color-info-50: var(--color-sky-50);
+    --ui-color-info-100: var(--color-sky-100);
+    --ui-color-info-200: var(--color-sky-200);
+    --ui-color-info-300: var(--color-sky-300);
+    --ui-color-info-400: var(--color-sky-400);
+    --ui-color-info-500: var(--color-sky-500);
+    --ui-color-info-600: var(--color-sky-600);
+    --ui-color-info-700: var(--color-sky-700);
+    --ui-color-info-800: var(--color-sky-800);
+    --ui-color-info-900: var(--color-sky-900);
+    --ui-color-info-950: var(--color-sky-950);
+
+    --ui-color-success-50: var(--color-emerald-50);
+    --ui-color-success-100: var(--color-emerald-100);
+    --ui-color-success-200: var(--color-emerald-200);
+    --ui-color-success-300: var(--color-emerald-300);
+    --ui-color-success-400: var(--color-emerald-400);
+    --ui-color-success-500: var(--color-emerald-500);
+    --ui-color-success-600: var(--color-emerald-600);
+    --ui-color-success-700: var(--color-emerald-700);
+    --ui-color-success-800: var(--color-emerald-800);
+    --ui-color-success-900: var(--color-emerald-900);
+    --ui-color-success-950: var(--color-emerald-950);
+
+    --ui-color-warning-50: var(--color-amber-50);
+    --ui-color-warning-100: var(--color-amber-100);
+    --ui-color-warning-200: var(--color-amber-200);
+    --ui-color-warning-300: var(--color-amber-300);
+    --ui-color-warning-400: var(--color-amber-400);
+    --ui-color-warning-500: var(--color-amber-500);
+    --ui-color-warning-600: var(--color-amber-600);
+    --ui-color-warning-700: var(--color-amber-700);
+    --ui-color-warning-800: var(--color-amber-800);
+    --ui-color-warning-900: var(--color-amber-900);
+    --ui-color-warning-950: var(--color-amber-950);
+
+    --ui-color-error-50: var(--color-rose-50);
+    --ui-color-error-100: var(--color-rose-100);
+    --ui-color-error-200: var(--color-rose-200);
+    --ui-color-error-300: var(--color-rose-300);
+    --ui-color-error-400: var(--color-rose-400);
+    --ui-color-error-500: var(--color-rose-500);
+    --ui-color-error-600: var(--color-rose-600);
+    --ui-color-error-700: var(--color-rose-700);
+    --ui-color-error-800: var(--color-rose-800);
+    --ui-color-error-900: var(--color-rose-900);
+    --ui-color-error-950: var(--color-rose-950);
+
+    /* Warm Atelier Coral + Cocoa Neutrals */
+    --ui-color-primary-50: #fff5f3;
+    --ui-color-primary-100: #ffe8e3;
+    --ui-color-primary-200: #ffd4cb;
+    --ui-color-primary-300: #ffb4a4;
+    --ui-color-primary-400: #f78772;
+    --ui-color-primary-500: #e86452;
+    --ui-color-primary-600: #d14937;
+    --ui-color-primary-700: #b03a2a;
+    --ui-color-primary-800: #913226;
+    --ui-color-primary-900: #782e25;
+    --ui-color-primary-950: #41140f;
+
+    --ui-color-neutral-50: #faf7f4;
+    --ui-color-neutral-100: #f3ede6;
+    --ui-color-neutral-200: #e7ddd2;
+    --ui-color-neutral-300: #d4c4b4;
+    --ui-color-neutral-400: #a69180;
+    --ui-color-neutral-500: #7b6659;
+    --ui-color-neutral-600: #604d43;
+    --ui-color-neutral-700: #4a3a32;
+    --ui-color-neutral-800: #2b211c;
+    --ui-color-neutral-900: #1d1613;
+    --ui-color-neutral-950: #130e0c;
+
+    --ui-primary: var(--ui-color-primary-500);
+    --ui-secondary: var(--ui-color-secondary-500);
+    --ui-info: var(--ui-color-info-500);
+    --ui-success: var(--ui-color-success-600);
+    --ui-warning: var(--ui-color-warning-500);
+    --ui-error: var(--ui-color-error-600);
   }
 
   .dark {
-    --ui-primary: var(--color-blue-400);
-    --ui-error: var(--color-red-400);
-    --ui-success: var(--color-green-400);
+    --ui-primary: var(--ui-color-primary-400);
+    --ui-secondary: var(--ui-color-secondary-400);
+    --ui-info: var(--ui-color-info-400);
+    --ui-success: var(--ui-color-success-400);
+    --ui-warning: var(--ui-color-warning-400);
+    --ui-error: var(--ui-color-error-400);
+  }
+
+  /* V1 Normal: Warm Atelier (暖陶工坊 · 普通版) */
+  :root[data-design="v1"] {
+    --ui-radius: 0.275rem;
+    --ui-bg: #f6f1eb;
+    --ui-bg-muted: #efe7de;
+    --ui-bg-elevated: #fffdfa;
+    --ui-bg-accented: #e8ddd1;
+    --ui-border: #e6dad0;
+    --ui-border-muted: #efe6dc;
+    --ui-border-accented: #d5c5b6;
+    --ui-text-highlighted: #2e1d17;
+    --ui-text: #4c3831;
+    --ui-text-toned: #685249;
+    --ui-text-muted: #7d675e;
+  }
+
+  :root[data-design="v1"].dark {
+    --ui-bg: #15110f;
+    --ui-bg-muted: #1b1512;
+    --ui-bg-elevated: #221b17;
+    --ui-bg-accented: #2e241f;
+    --ui-border: #302520;
+    --ui-border-muted: #261e1a;
+    --ui-border-accented: #45362e;
+    --ui-text-highlighted: #faf0e4;
+    --ui-text: #e2d2c3;
+    --ui-text-toned: #bfa998;
+    --ui-text-muted: #9b8577;
+  }
+
+  /* V1 Glass: Warm Atelier Liquid Glass (暖陶工坊 · 液态玻璃版) */
+  :root[data-design="v1-glass"] {
+    --ui-radius: 0.3rem;
+    --ui-bg: #f5efe8;
+    --ui-bg-muted: #ede4da;
+    --ui-bg-elevated: #fffdfa;
+    --ui-bg-accented: #e6d9cb;
+    --ui-border: rgba(120, 78, 60, 0.16);
+    --ui-border-muted: rgba(120, 78, 60, 0.1);
+    --ui-border-accented: rgba(120, 78, 60, 0.28);
+    --ui-text-highlighted: #261611;
+    --ui-text: #442f28;
+    --ui-text-toned: #624a42;
+    --ui-text-muted: #785f56;
+  }
+
+  :root[data-design="v1-glass"].dark {
+    --ui-bg: #120e0d;
+    --ui-bg-muted: #1b1513;
+    --ui-bg-elevated: #211a17;
+    --ui-bg-accented: #302520;
+    --ui-border: rgba(255, 232, 214, 0.14);
+    --ui-border-muted: rgba(255, 232, 214, 0.08);
+    --ui-border-accented: rgba(255, 232, 214, 0.24);
+    --ui-text-highlighted: #faf0e4;
+    --ui-text: #e2d2c3;
+    --ui-text-toned: #bfa998;
+    --ui-text-muted: #9b8577;
   }
 }
