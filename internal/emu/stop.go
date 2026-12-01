@@ -171,6 +171,10 @@ func (m *Manager) Stop(ctx context.Context, i int, opt StopOptions) (*StopResult
 		}
 	}
 	if !ok {
+		task, _ := ctx.Value(bridgeBootContextKey{}).(*bridgeBoot)
+		if !creating && (task == nil || task.i != i) && mm.lockHeld(i, bridgeBootLock) {
+			return nil, errs.WithDetail(errs.Newf(errs.Busy, "ModAVD 实例 %d 正在开机，模拟器还没起来，稍后再关", i), errs.Reason, "starting")
+		}
 		res.Method = "already_offline"
 		res.Warnings = c.Messages()
 		return res, nil

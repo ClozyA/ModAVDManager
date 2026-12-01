@@ -378,6 +378,7 @@ func (m *Manager) removeLockFiles(i int) {
 	os.Remove(m.readyPath(i))
 	os.Remove(m.overlayMarkPath(i))
 	os.Remove(m.createProgressPath(i))
+	os.Remove(m.lockPath(i, bridgeBootLock))
 	os.Remove(m.createCancelPath(i))
 	os.Remove(m.guestLockPath(i))
 	os.Remove(m.localeBootPath(i))

@@ -169,6 +169,7 @@ func (m *Manager) startBooted(ctx context.Context, i int, opt StartOptions) (res
 				task.finish(result, retErr)
 			}()
 			opt.bridgeBoot, opt.Progress = task, task.progress
+			ctx = context.WithValue(ctx, bridgeBootContextKey{}, task)
 		} else {
 			m.clearBridgeBoot(i)
 		}

@@ -11,6 +11,9 @@ import (
 
 const bridgeBootLock = "bridge-boot"
 
+// The boot task's own stop calls share its context; an independent stop does not.
+type bridgeBootContextKey struct{}
+
 type bridgeBootState struct {
 	Round      string `json:"round"`
 	Step       string `json:"step"`
