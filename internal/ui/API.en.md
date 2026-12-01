@@ -220,7 +220,8 @@ All the fields of `update.Status` (the same as the `data` of `modavd update --js
 
 ## Lifecycle
 
-- `ModAVD.exe` (GUI subsystem) starts the server and then opens a window in Edge's app mode: `msedge --app=<address> --user-data-dir=%LOCALAPPDATA%\ModAVD\ui-edge2 --disable-features=msImplicitSignin,msEdgeStartupBoost --disable-sync --disable-extensions`. If Edge cannot be found, the default browser is used.
+- `ModAVD.exe` (GUI subsystem) starts the server and then opens a window in Edge's app mode: `msedge --app=<address> --user-data-dir=%LOCALAPPDATA%\ModAVD\ui-edge2-<root-hash> --disable-features=msImplicitSignin,msEdgeStartupBoost --disable-sync --disable-extensions`. If Edge cannot be found, the default browser is used.
+  - Each ModAVD root has its own Edge profile, and its tray icon only controls that root's windows. The shared `ui-edge2` profile remains available to older managers.
   - The manager's own profile does not sign in, does not sync and does not load extensions: otherwise Edge would automatically sign in with the Windows account on the new profile, sync and install the user's extensions, and an extension's welcome page would open a full browser window.
   - Closing the window does not start "startup boost": otherwise Edge would start another `msedge --no-startup-window`, which carries no `--user-data-dir` and uses the user's own profile.
   - The page declares that it should not be translated (`translate="no"`), so Edge does not pop up "Translate this page" when its UI language is not Chinese.

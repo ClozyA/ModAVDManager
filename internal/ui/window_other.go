@@ -16,7 +16,7 @@ type Window struct {
 	Done    <-chan struct{}
 }
 
-func LaunchWindow(string) (*Window, error) {
+func LaunchWindow(string, string) (*Window, error) {
 	return nil, errs.New(errs.Unsupported, "当前平台暂不支持窗口操作")
 }
 func AppDataDir() string {
@@ -26,7 +26,6 @@ func AppDataDir() string {
 	}
 	return filepath.Join(base, "ModAVD")
 }
-func EdgeProfileDir() string                    { return filepath.Join(AppDataDir(), "ui-edge2") }
 func removeOldEdgeProfile(string, *logx.Logger) {}
 func FindEdge() string                          { return "" }
 func shellOpen(string) error {

@@ -256,13 +256,13 @@ func newServer(opt Options) (*server, error) {
 		marks:      newProxyMarks(),
 		frame:      shmFrame,
 
-		managerWindows: changeManagerWindows,
+		managerWindows: func(toggle bool) (bool, error) { return changeManagerWindows(opt.Root.Dir, toggle) },
 	}
 	if s.openPath == nil {
 		s.openPath = shellOpen
 	}
 	if s.launch == nil {
-		s.launch = LaunchWindow
+		s.launch = func(url string) (*Window, error) { return LaunchWindow(opt.Root.Dir, url) }
 		if opt.ChromeWindow {
 			s.launch = LaunchChromeWindow
 		}

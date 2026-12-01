@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"modavd/internal/host"
 	"modavd/internal/logx"
 )
 
@@ -28,12 +29,11 @@ type Window struct {
 	Done <-chan struct{}
 }
 
-// LaunchWindow opens url (the login address "http://127.0.0.1:<port>/?t=<token>") in an Edge app window on the
-// manager's own profile (%LOCALAPPDATA%\ModAVD\ui-edge2), or in the default browser when Edge is missing or does not
-// start.
-func LaunchWindow(url string) (*Window, error) {
+// LaunchWindow opens the login URL in the root's own Edge app window, or in the default browser when Edge
+// is missing or does not start.
+func LaunchWindow(rootDir, url string) (*Window, error) {
 	if exe := FindEdge(); exe != "" {
-		cmd := exec.Command(exe, edgeArgs(url, EdgeProfileDir())...)
+		cmd := exec.Command(exe, edgeArgs(url, edgeProfileDir(rootDir))...)
 		if err := cmd.Start(); err == nil {
 			done := make(chan struct{})
 			go func() {
@@ -76,11 +76,10 @@ func edgeArgs(url, profile string) []string {
 
 const edgeDisabledFeatures = "msImplicitSignin,msEdgeStartupBoost"
 
-// EdgeProfileDir is the manager's own Edge profile: the window does not mix with the user's browsing, and the
-// cookie lives there only. Not ui-edge: managers up to 0.3.0 used that one without the switches of edgeArgs, so it
-// may already be signed in with the user's account (switches do not sign a profile out); removeOldEdgeProfile
-// deletes it.
-func EdgeProfileDir() string { return filepath.Join(AppDataDir(), "ui-edge2") }
+// edgeProfileDir uses the same root identity as the manager lock so each tray controls its own Edge windows.
+func edgeProfileDir(rootDir string) string {
+	return filepath.Join(AppDataDir(), "ui-edge2-"+host.ManagerRootKey(rootDir))
+}
 
 // oldEdgeProfile is the Edge profile of managers up to 0.3.0 under AppDataDir, and oldEdgeProfile+".deleting" the
 // same folder while it is being deleted.

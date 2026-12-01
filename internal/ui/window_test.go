@@ -50,14 +50,22 @@ func TestEdgeArgsKeepUserBrowserOut(t *testing.T) {
 	}
 }
 
-// ui-edge belongs to managers up to 0.3.0 and may be signed in with the user's account: new managers stay off it.
-func TestEdgeProfileDirNotOldProfile(t *testing.T) {
-	dir := EdgeProfileDir()
+func TestEdgeProfileDirByRoot(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", testutil.TempDir(t))
+	rootDir := testutil.TempDir(t)
+	dir := edgeProfileDir(rootDir)
 	if filepath.Dir(dir) != AppDataDir() {
-		t.Errorf("EdgeProfileDir %q is not under %q", dir, AppDataDir())
+		t.Errorf("edgeProfileDir %q is not under %q", dir, AppDataDir())
 	}
-	if strings.EqualFold(filepath.Base(dir), "ui-edge") {
-		t.Errorf("EdgeProfileDir is the old profile %q", dir)
+	if name := filepath.Base(dir); !strings.HasPrefix(name, "ui-edge2-") || len(name) != len("ui-edge2-")+16 {
+		t.Errorf("unexpected Edge profile name %q", name)
+	}
+	alias := strings.ToUpper(rootDir) + `\unused\..`
+	if got := edgeProfileDir(alias); got != dir {
+		t.Errorf("same root has two profiles: %q and %q", dir, got)
+	}
+	if got := edgeProfileDir(testutil.TempDir(t)); got == dir {
+		t.Errorf("different roots share profile %q", dir)
 	}
 }
 
