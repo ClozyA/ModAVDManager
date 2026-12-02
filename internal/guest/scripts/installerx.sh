@@ -74,6 +74,23 @@ lock_installer() {
   flock -n 9 9>&9 || result busy 1
 }
 
+settings_installer() {
+  settings_value=$(cmd overlay lookup com.android.settings "$OVERLAY_RES" 2>/dev/null) || return 1
+  printf '%s\n' "$settings_value" | tr -d '\r' | head -1
+}
+
+# This overlay changes Settings' disable button. Failure to remove it does not invalidate the stock installer layout.
+clear_installer_protection() {
+  cur=$(settings_installer)
+  if [ "$cur" = "$PKG" ]; then
+    cmd overlay disable "$OVERLAY_ID" 2>&1
+    cur=$(settings_installer)
+  fi
+  if [ -z "$cur" ] || [ "$cur" = "$PKG" ]; then
+    echo "PROTECTION cleanup-unverified"
+  fi
+}
+
 require_installer_boot() {
   [ -n "$BOOT_ID" ] && [ "$(cat "$R/proc/sys/kernel/random/boot_id")" = "$BOOT_ID" ] ||
     unsafe "the instance rebooted during installer deployment or recovery"
@@ -300,14 +317,7 @@ recover-stock)
   require_installer_boot
   good_layout && native_present && [ ! -e "$R$APK_DST" ] && [ ! -e "$R$XML_DST" ] ||
     unsafe "offline recovery did not boot the stock system"
-  cur=$(cmd overlay lookup com.android.settings "$OVERLAY_RES" 2>/dev/null | tr -d '\r' | head -1)
-  if [ "$cur" = "$PKG" ]; then
-    cmd overlay disable "$OVERLAY_ID" 2>&1
-    cur=$(cmd overlay lookup com.android.settings "$OVERLAY_RES" 2>/dev/null | tr -d '\r' | head -1)
-  fi
-  if [ -z "$cur" ] || [ "$cur" = "$PKG" ]; then
-    echo "PROTECTION cleanup-unverified"
-  fi
+  clear_installer_protection
   if [ -e "$BACKUP_DIR" ]; then
     archive=$(mktemp -d "$R/data/local/tmp/modavd-installerx-archive.XXXXXX") &&
       mv "$BACKUP_DIR" "$archive/backup" && sync || unsafe "installer backup could not be archived"
@@ -316,15 +326,20 @@ recover-stock)
   result safe 0
   ;;
 postboot)
-  [ -f "$R$APK_DST" ] || result absent 0
+  lock_installer
+  if [ ! -f "$R$APK_DST" ]; then
+    if native_present; then
+      clear_installer_protection
+    fi
+    result absent 0
+  fi
   # Protect InstallerX from being disabled in Android Settings (disabling the sole system installer causes
-  # PackageManagerService.getRequiredInstallerLPr to crash system_server on the next cold boot). Shell-fabricated
-  # overlays do not persist across reboot, so apply this idempotently on every boot.
-  cur=$(cmd overlay lookup com.android.settings "$OVERLAY_RES" 2>/dev/null | tr -d '\r' | head -1)
+  # PackageManagerService.getRequiredInstallerLPr to crash system_server on the next cold boot). Verify it every boot.
+  cur=$(settings_installer)
   if [ "$cur" != "$PKG" ]; then
     fabricate=$(cmd overlay fabricate --target com.android.settings --name "$OVERLAY_NAME" "$OVERLAY_RES" string "$PKG" 2>&1)
     enabled=$(cmd overlay enable "$OVERLAY_ID" 2>&1)
-    cur=$(cmd overlay lookup com.android.settings "$OVERLAY_RES" 2>/dev/null | tr -d '\r' | head -1)
+    cur=$(settings_installer)
     if [ "$cur" != "$PKG" ]; then
       printf '%s\n' "$fabricate" "$enabled" "PROTECTION failed"
     fi

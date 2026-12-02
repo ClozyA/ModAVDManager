@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"modavd/internal/avd"
 	"modavd/internal/errs"
 	"modavd/internal/guest"
+	"modavd/internal/jsonord"
 	"modavd/internal/testutil"
 )
 
@@ -25,7 +27,7 @@ func TestSetupGuestInstallerRunsThroughSu(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Without bridge marker, setupGuestInstaller is a no-op and does not invoke adb.
+	// Without the bridge marker or a stock preference there is nothing to do.
 	_ = os.Remove(bridgeMarker(m.Root, i))
 	m.setupGuestInstaller(ctx, i)
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
@@ -49,6 +51,24 @@ func TestSetupGuestInstallerRunsThroughSu(t *testing.T) {
 	wantSu := "su 0 sh -c 'sh " + wantRemote + " postboot'"
 	if !strings.Contains(got, wantSu) {
 		t.Fatalf("adb log missing m.su postboot execution (%s):\n%s", wantSu, got)
+	}
+
+	if err := os.Remove(bridgeMarker(m.Root, i)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Root.EditInstanceMeta(i, func(meta *jsonord.Obj) error {
+		meta.Set(avd.StockInstallerKey, jsonord.NewBool(true))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.setupGuestInstaller(ctx, i)
+	raw, err = os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(raw), wantSu) {
+		t.Fatalf("stock instance without a bridge marker must retry cleanup: %s, %v", raw, err)
 	}
 }
 

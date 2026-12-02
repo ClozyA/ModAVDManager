@@ -89,6 +89,10 @@ elif [ "$1" = overlay ] && [ "$2" = enable ]; then
   fi
   echo com.rosan.installer.x.revived > "$MODAVD_IX_ROOT/overlay.val"
 elif [ "$1" = overlay ] && [ "$2" = disable ]; then
+  if [ -e "$MODAVD_IX_ROOT/overlay.disable.fail" ]; then
+    echo "could not disable overlay" >&2
+    exit 1
+  fi
   rm -f "$MODAVD_IX_ROOT/overlay.val"
 fi`)
 	if _, err := exec.LookPath("flock"); err != nil {
@@ -317,6 +321,34 @@ func TestInstallerXScriptProtectsUpdatedSystemInstaller(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "RESULT marked") || !strings.Contains(out, "PROTECTION failed") ||
 		!strings.Contains(out, "overlay rejected") {
 		t.Fatalf("report protection failure: code=%d out=%q", code, out)
+	}
+}
+
+func TestInstallerXScriptRetriesOverlayCleanupAfterStockRecovery(t *testing.T) {
+	g := newIXGuest(t)
+	const overlayValue = "com.rosan.installer.x.revived\n"
+	g.write(g.root+"/overlay.val", overlayValue)
+	disableFail := filepath.FromSlash(g.root + "/overlay.disable.fail")
+	g.write(g.root+"/overlay.disable.fail", "1")
+
+	if out, code := g.run("recover-stock"); code != 0 || !strings.Contains(out, "RESULT safe") ||
+		!strings.Contains(out, "PROTECTION cleanup-unverified") || !strings.Contains(out, "could not disable overlay") {
+		t.Fatalf("stock recovery must report the failed cleanup: code=%d out=%q", code, out)
+	}
+	g.assertFile("/overlay.val", overlayValue)
+	if out, code := g.run("postboot"); code != 0 || !strings.Contains(out, "RESULT absent") ||
+		!strings.Contains(out, "PROTECTION cleanup-unverified") {
+		t.Fatalf("stock boot must report the failed retry: code=%d out=%q", code, out)
+	}
+	if err := os.Remove(disableFail); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := g.run("postboot"); code != 0 || !strings.Contains(out, "RESULT absent") ||
+		strings.Contains(out, "PROTECTION cleanup-unverified") {
+		t.Fatalf("stock boot must clear the stale overlay: code=%d out=%q", code, out)
+	}
+	if _, err := os.Stat(filepath.FromSlash(g.root + "/overlay.val")); !os.IsNotExist(err) {
+		t.Fatalf("protection overlay remains: %v", err)
 	}
 }
 

@@ -596,21 +596,23 @@ func (m *Manager) runInstallerXRecovery(ctx context.Context, i int, action, boot
 		m.Log.Warnf("实例 %d 恢复应用安装器失败: %s", i, installerXResultDetail(reply))
 		return errInstallerXUnsafe
 	}
-	for _, line := range outputLines(reply.Out) {
+	m.warnInstallerXProtectionCleanup(i, reply.Out)
+	return nil
+}
+
+func (m *Manager) warnInstallerXProtectionCleanup(i int, out string) {
+	for _, line := range outputLines(out) {
 		if strings.TrimSpace(line) == "PROTECTION cleanup-unverified" {
 			m.Log.Warnf("实例 %d 无法确认 InstallerX 的防停用覆盖已移除", i)
 			break
 		}
 	}
-	return nil
 }
 
-// setupGuestInstaller runs installerx.sh postboot on bridged instances: on every boot it applies a fabricated Settings
-// overlay so the system "Disable" button cannot disable the sole system installer (preventing a cold-boot crash), and
-// once per instance it grants POST_NOTIFICATIONS while leaving launcher icon visibility to the user. Best effort: never
-// fails boot.
+// setupGuestInstaller runs on bridged instances and those explicitly keeping the stock installer. It protects
+// an installed InstallerX in Settings, or retries removing the overlay on stock Android. Best effort: never fails boot.
 func (m *Manager) setupGuestInstaller(ctx context.Context, i int) {
-	if !regularFile(bridgeMarker(m.Root, i)) {
+	if !regularFile(bridgeMarker(m.Root, i)) && !m.keepsStockInstaller(i) {
 		return
 	}
 	remote, ok := m.pushGuestScript(ctx, i, guest.InstallerX)
@@ -618,6 +620,7 @@ func (m *Manager) setupGuestInstaller(ctx context.Context, i int) {
 		return
 	}
 	res := m.su(ctx, i, "sh "+remote+" postboot", 0)
+	m.warnInstallerXProtectionCleanup(i, res.Out)
 	for _, line := range outputLines(res.Out) {
 		if strings.TrimSpace(line) == "PROTECTION failed" {
 			m.Log.Warnf("实例 %d 未能保护应用安装器免于被停用: %s", i, installerXResultDetail(res))
