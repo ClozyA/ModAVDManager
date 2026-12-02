@@ -775,5 +775,7 @@
   "内核模块通过导入取得。": "The kernel module was imported.",
   "KernelSU 的正式组件已齐全，无需下载。": "All official KernelSU components are present. No download needed.",
   "KernelSU 组件已下载并校验。": "KernelSU components were downloaded and verified.",
-  "正在准备 KernelSU 组件：{progress}": "Preparing KernelSU components: {progress}"
+  "正在准备 KernelSU 组件：{progress}": "Preparing KernelSU components: {progress}",
+  "正在更新执行桥…": "Updating the execution bridge…",
+  "正在为执行桥重新开机…": "Restarting for the execution bridge…"
 }
