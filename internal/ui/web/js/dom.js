@@ -83,9 +83,12 @@ const I = {
   folder: '<path d="M3.75 7.5A2.25 2.25 0 0 1 6 5.25h3.1c.6 0 1.17.27 1.55.73l1.1 1.27H18a2.25 2.25 0 0 1 2.25 2.25v7.25A2.25 2.25 0 0 1 18 19H6a2.25 2.25 0 0 1-2.25-2.25z"/>',
   screen: '<rect x="3.25" y="4.75" width="17.5" height="11.5" rx="2.25"/><path d="M9 19.5h6M12 16.25v3.25"/>',
   shield: '<path d="M12 3.5l6.75 2.6v5.15c0 4.2-2.8 7.55-6.75 9.25-3.95-1.7-6.75-5.05-6.75-9.25V6.1z"/><path d="M9.2 12.1l1.9 1.9 3.8-3.9"/>',
+  // a cat head, drawn here (not anyone's logo): the outline with its two ears, and two short strokes for the eyes (按应用走代理)
+  cat: '<path d="M5.25 4.75l3.6 3.1c1.9-.55 4.4-.55 6.3 0l3.6-3.1v7.9c0 4.1-3 6.9-6.75 6.9s-6.75-2.8-6.75-6.9z"/><path d="M9.6 12.4v1.6"/><path d="M14.4 12.4v1.6"/>',
   pulse: '<path d="M3.5 12h3.6l2.4-5.5 5 11 2.4-5.5h3.6"/>',
   refresh: '<path d="M19.25 12a7.25 7.25 0 1 1-2.12-5.13"/><path d="M19.25 4.75v3.5h-3.5"/>',
   window: '<rect x="3.75" y="4.75" width="16.5" height="14.5" rx="2.25"/><path d="M3.75 9h16.5"/>',
+  monitorOff: '<rect x="2.75" y="4.25" width="18.5" height="12" rx="2.25"/><path d="M12 16.25v3.25"/><path d="M8 19.75h8"/><path d="M3.5 3.5l17 17"/>',
   eye: '<path d="M2.75 12S6.15 5.75 12 5.75 21.25 12 21.25 12 17.85 18.25 12 18.25 2.75 12 2.75 12z"/><circle cx="12" cy="12" r="2.75"/>',
   eyeOff: '<path d="M9.9 6a9.6 9.6 0 0 1 2.1-.25c5.85 0 9.25 6.25 9.25 6.25a15.6 15.6 0 0 1-2.35 3.05M6.55 7.1C4.1 8.85 2.75 12 2.75 12S6.15 18.25 12 18.25a8.6 8.6 0 0 0 4.2-1.1"/><path d="M4.25 4.25l15.5 15.5"/><path d="M10.05 10.1a2.75 2.75 0 0 0 3.85 3.85"/>',
   download: '<path d="M12 4.25v10.5"/><path d="M7.75 10.75L12 15l4.25-4.25"/><path d="M5 19.25h14"/>',
@@ -108,8 +111,6 @@ const I = {
   auto: '<circle cx="12" cy="12" r="8.25"/><path d="M12 3.75a8.25 8.25 0 0 1 0 16.5z" fill="currentColor" stroke="none"/>',
   bulb: '<path d="M9.5 17.5h5M10.25 20.25h3.5"/><path d="M12 3.75a5.75 5.75 0 0 0-3.4 10.4c.55.4.9 1.05.9 1.75v.1h5v-.1c0-.7.35-1.35.9-1.75A5.75 5.75 0 0 0 12 3.75z"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>',
-  // a plain shopping bag: the Google Play Store is in (not Google Play's own mark)
-  bag: '<path d="M5.75 8.25h12.5l-.85 10.6a2 2 0 0 1-2 1.9h-6.8a2 2 0 0 1-2-1.9z"/><path d="M9 10.75V7.5a3 3 0 0 1 6 0v3.25"/>',
   cards: '<rect x="4.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="4.75" width="6.5" height="6.25" rx="1.75"/><rect x="4.25" y="13" width="6.5" height="6.25" rx="1.75"/><rect x="13.25" y="13" width="6.5" height="6.25" rx="1.75"/>',
   rows: '<path d="M9.75 6.75h9.5M9.75 12h9.5M9.75 17.25h9.5"/><circle cx="5.5" cy="6.75" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="12" r="1.25" fill="currentColor" stroke="none"/><circle cx="5.5" cy="17.25" r="1.25" fill="currentColor" stroke="none"/>',
 };
