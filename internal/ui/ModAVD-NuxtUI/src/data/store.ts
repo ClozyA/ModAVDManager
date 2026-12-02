@@ -2,15 +2,18 @@ import { computed, reactive, type ComputedRef } from 'vue'
 
 export type DesignVariant = 'v1' | 'v1-glass'
 export type ActiveView = 'instances' | 'diagnostics' | 'activity'
-export type InstanceStatus = 'online' | 'starting' | 'offline'
+export type ViewMode = 'card' | 'list'
+export type InstanceStatus = 'online' | 'starting' | 'offline' | 'creating' | 'create_failed'
 export type StatusFilter = 'all' | 'online' | 'busy' | 'offline'
 export type Orientation = 'landscape' | 'portrait'
 export type DiskMode = 'auto' | 'manual'
 export type SoundMode = 'off' | 'window' | 'always'
 export type UpdateSource = 'github' | 'mirrorchyan'
+export type ComponentSource = 'auto' | 'googledownloads_cn' | 'tencent' | 'google' | 'custom'
 export type ProxyHealth = 'ok' | 'err' | 'off'
 export type JobState = 'running' | 'done' | 'failed' | 'canceled' | string
 export type SceneKey = '' | 'arknights' | 'starrail' | 'portrait_game' | 'reverse1999' | 'azurlane' | 'endfield'
+export type ShotSource = '' | 'shm' | 'adb'
 
 export interface InstanceConfig {
   memoryMb: number
@@ -63,10 +66,12 @@ export interface Instance {
   grpcPort: number
   shmReady: boolean
   shotUrl: string
+  shotSource: ShotSource
   config: InstanceConfig
   renderer: string
   bridge: string
   playStore: boolean
+  playStorePartial: boolean
   gles32: boolean
   proxy: ProxyInfo
   disk: DiskInfo
@@ -89,6 +94,27 @@ export interface ComponentItem {
   installed: boolean
   optional: boolean
   detail: string
+}
+
+export interface ComponentSourceState {
+  source: ComponentSource
+  mirrorUrls: string[]
+  configured: boolean
+}
+
+export interface ComponentLicenseInfo {
+  text: string
+  source: string
+  sha256: string
+}
+
+export interface CollectResultInfo {
+  jobId: string
+  zipPath: string
+  zipBytes: number
+  zipSize: string
+  privacyNote: string
+  over25Mb: boolean
 }
 
 export interface JobItem {
@@ -132,6 +158,7 @@ export interface ManagerSettings {
   updatable: boolean
   notUpdatableReason: string
   lastUpdateError: string
+  lastUpdateAdvice: string
   message: string
   language: string
   systemLanguage: string
@@ -148,8 +175,13 @@ export interface CreateInstancePayload {
   orientation: Orientation
   diskMode: DiskMode
   diskGb: number
-  appKeepalive: boolean
-  sound: SoundMode
+}
+
+export interface FetchComponentsPayload {
+  source: ComponentSource
+  mirrorUrls: string[]
+  licenseSha256: string
+  playStore: boolean
 }
 
 export interface ModAVDState {
@@ -171,7 +203,9 @@ export interface ModAVDState {
   diskCheckSummary: string
   searchQuery: string
   statusFilter: StatusFilter
+  viewMode: ViewMode
   selectedIndex: number | null
+  lastCollect: CollectResultInfo | null
   managerSettings: ManagerSettings
   instances: Instance[]
   diagnostics: DiagnosticItem[]
@@ -191,7 +225,9 @@ export interface ModAVDStats {
   proxyErrorCount: number
   passedChecks: number
   totalChecks: number
+  blockingFailedCount: number
   allChecksPass: boolean
+  missingRequired: number
   missingOptional: number
   nextFreeIndex: number
   nextAdbPort: number
@@ -201,6 +237,9 @@ export interface ModAVDStore {
   state: ModAVDState
   stats: ComputedRef<ModAVDStats>
   filteredInstances: ComputedRef<Instance[]>
+  flashNotice: (text: string) => void
+  setShotsPaused: (paused: boolean) => void
+  setViewMode: (mode: ViewMode) => void
   initLiveBackend: () => Promise<void>
   refreshCheck: (force?: boolean) => Promise<void>
   togglePower: (inst: Instance, force?: boolean) => Promise<void>
@@ -213,9 +252,15 @@ export interface ModAVDStore {
   togglePlayStore: (inst: Instance) => Promise<void>
   setLocalePreference: (pref: string) => Promise<void>
   openRootFolder: () => Promise<void>
-  collectDiagnostics: () => Promise<void>
+  openHomepage: () => Promise<void>
+  openCollectFolder: (jobId: string) => Promise<void>
+  collectDiagnostics: (selectedIndexes?: number[]) => Promise<void>
   copyReportConfig: () => Promise<void>
   trimDisk: (inst: Instance) => Promise<void>
+  getComponentSource: () => Promise<ComponentSourceState>
+  saveComponentSource: (source: ComponentSource, mirrorUrls: string[]) => Promise<ComponentSourceState>
+  getComponentLicense: (source: ComponentSource, mirrorUrls: string[]) => Promise<ComponentLicenseInfo>
+  fetchComponents: (payload: FetchComponentsPayload) => Promise<void>
   formatUptime: (mins: number) => string
 }
 
@@ -230,8 +275,17 @@ interface RawInstance {
   name?: string
   title?: string
   status?: InstanceStatus
+  running?: boolean
+  window?: boolean
   busy?: string
+  diagnostics?: boolean
+  creation?: string
+  creation_progress?: number
+  setup_step?: string
+  setup_progress?: number
+  boot_progress?: number
   started_at?: string
+  started_at_ms?: number
   pid?: number
   serial?: string
   adb_address?: string
@@ -240,6 +294,7 @@ interface RawInstance {
   renderer?: string
   bridge?: string
   play_store?: boolean
+  play_store_partial?: boolean
   gles32?: boolean
   config?: {
     memory_mb?: number
@@ -254,7 +309,6 @@ interface RawInstance {
     data_partition_gb?: number
     app_keepalive?: boolean
     sound?: boolean | SoundMode
-    diagnostics?: boolean
   }
   data_space?: {
     total_bytes?: number
@@ -283,7 +337,10 @@ interface RawListPayload {
 interface RawInfoPayload {
   version?: string
   root?: {
+    root?: string
     path?: string
+    version?: string
+    build_id?: string
     emulator_version?: string
   }
 }
@@ -328,14 +385,21 @@ interface RawUpdatePayload {
   updatable?: boolean
   not_updatable_reason?: string
   message?: string
-  error?: { message?: string }
-  last_result?: { action?: string; ok?: boolean; error?: string }
+  error?: { message?: string; advice?: string }
+  last_result?: { action?: string; ok?: boolean; error?: string; advice?: string }
 }
 
 interface RawLocalePayload {
   preference?: string
   system?: string
   languages?: LanguageOption[]
+}
+
+interface RawCollectResult {
+  zip_path?: string
+  zip_bytes?: number
+  zip_size?: string
+  privacy_note?: string
 }
 
 interface RawJob {
@@ -346,6 +410,7 @@ interface RawJob {
   created_at?: string
   progress?: { done?: number; total?: number; message?: string }
   error?: { message?: string; advice?: string }
+  result?: RawCollectResult
 }
 
 interface RawLogEvent {
@@ -353,6 +418,15 @@ interface RawLogEvent {
   level?: string
   job_id?: string
   message?: string
+}
+
+const SETUP_STEP_LABELS: Record<string, string> = {
+  boot: '正在准备开机后调优…',
+  vulkan_fix: '正在配置图形与 Vulkan 环境…',
+  tune: '正在执行开机后性能调优…',
+  ime: '正在同步宿主输入法…',
+  first_boot: '正在完成首次初始化…',
+  sdcard: '正在等待存储空间就绪…',
 }
 
 async function apiJson<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
@@ -379,22 +453,43 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-function mapInstance(raw: RawInstance, existingShot = '', existingProxyMark: RawProxyMark | null = null): Instance {
+function mapInstance(
+  raw: RawInstance,
+  existingShot = '',
+  existingShotSource: ShotSource = '',
+  existingProxyMark: RawProxyMark | null = null,
+): Instance {
   const cfg = raw.config || {}
   const ds = raw.data_space || {}
   const totalGb = ds.total_bytes ? +(ds.total_bytes / 2 ** 30).toFixed(1) : (cfg.data_partition_gb || 256)
   const hostGb = ds.host_bytes ? +(ds.host_bytes / 2 ** 30).toFixed(1) : 0
   const freeGb = ds.free_bytes ? +(ds.free_bytes / 2 ** 30).toFixed(1) : Math.max(0, +(totalGb - hostGb).toFixed(1))
-  const startedMs = raw.started_at ? Date.parse(raw.started_at) : 0
+  const startedMs = raw.started_at_ms && raw.started_at_ms > 0
+    ? raw.started_at_ms
+    : (raw.started_at ? Date.parse(raw.started_at) : 0)
   const uptimeMin = raw.status === 'online' && startedMs > 0 ? Math.max(1, (Date.now() - startedMs) / 60000) : 0
   const proxy = raw.app_proxy
-  const port = raw.ports?.adb || Number((raw.adb_address || '').split(':')[1]) || (20001 + raw.index * 10)
+  const notReady = raw.creation === 'creating' || raw.status === 'creating'
+  const rawPort = raw.ports?.adb || Number((raw.adb_address || '').split(':')[1]) || 0
+  const port = notReady ? 0 : rawPort
   const proxyHealth: ProxyHealth = existingProxyMark
     ? (existingProxyMark.tone === 'err' ? 'err' : 'ok')
     : (proxy?.enabled ? 'ok' : 'off')
   const proxySummary = existingProxyMark?.text
     || (proxy?.enabled ? `已启用 · ${Array.isArray(proxy.apps) ? proxy.apps.length : (proxy.apps || 0)} 个应用 → ${proxy.server || ''}` : '')
   const sound: SoundMode = cfg.sound === true ? 'always' : (typeof cfg.sound === 'string' ? cfg.sound : 'off')
+  const status: InstanceStatus = raw.busy === 'starting' ? 'starting' : (raw.status || 'offline')
+
+  // #383: Real progress from backend (never hardcoded 45%)
+  const realProgress = typeof raw.boot_progress === 'number' && raw.boot_progress > 0
+    ? raw.boot_progress
+    : (typeof raw.setup_progress === 'number' && raw.setup_progress > 0
+      ? raw.setup_progress
+      : (typeof raw.creation_progress === 'number' && raw.creation_progress > 0 ? raw.creation_progress : 0))
+  const bootStep = raw.setup_step
+    ? (SETUP_STEP_LABELS[raw.setup_step] || raw.setup_step)
+    : (status === 'creating' ? '正在初始化新实例…' : (status === 'starting' ? '正在启动模拟器…' : ''))
+
   return {
     index: raw.index,
     name: raw.name || `mas_${raw.index}`,
@@ -402,19 +497,20 @@ function mapInstance(raw: RawInstance, existingShot = '', existingProxyMark: Raw
     gameTag: '',
     scene: '',
     sceneHud: '',
-    status: raw.busy === 'starting' ? 'starting' : (raw.status || 'offline'),
-    headless: false,
-    diagMode: !!cfg.diagnostics,
-    bootProgress: raw.status === 'starting' || raw.busy === 'starting' ? 45 : 0,
-    bootStep: raw.busy === 'starting' ? '正在启动模拟器…' : '',
+    status,
+    headless: Boolean(raw.running && raw.window === false),
+    diagMode: !!raw.diagnostics,
+    bootProgress: realProgress,
+    bootStep,
     uptimeMin,
     pid: raw.pid || 0,
     serial: raw.serial || `emulator-${20000 + raw.index * 10}`,
-    adb: raw.adb_address || `127.0.0.1:${port}`,
+    adb: port > 0 ? (raw.adb_address || `127.0.0.1:${port}`) : '',
     adbPort: port,
-    grpcPort: raw.ports?.grpc || (20002 + raw.index * 10),
+    grpcPort: raw.ports?.grpc || 0,
     shmReady: !!raw.screencap?.shm_ready,
     shotUrl: existingShot,
+    shotSource: existingShotSource || (raw.screencap?.shm_ready ? 'shm' : ''),
     config: {
       memoryMb: cfg.memory_mb || 6144,
       cpu: cfg.cpu || 6,
@@ -432,6 +528,7 @@ function mapInstance(raw: RawInstance, existingShot = '', existingProxyMark: Raw
     renderer: raw.renderer || '',
     bridge: raw.bridge || '',
     playStore: !!raw.play_store,
+    playStorePartial: !!raw.play_store_partial,
     gles32: !!raw.gles32,
     proxy: {
       enabled: !!proxy?.enabled,
@@ -464,9 +561,9 @@ function demoFixture() {
         index: 0, name: 'mas_0', title: '明日方舟 · 主号', gameTag: 'Arknights', scene: 'arknights' as SceneKey, sceneHud: 'PRTS AUTO · 1-7',
         status: 'online' as InstanceStatus, headless: false, diagMode: false, bootProgress: 0, bootStep: '', uptimeMin: 133, pid: 9012,
         serial: 'emulator-20000', adb: '127.0.0.1:20001', adbPort: 20001, grpcPort: 20002,
-        shmReady: true, shotUrl: '',
+        shmReady: true, shotUrl: '', shotSource: 'shm' as ShotSource,
         config: { memoryMb: 6144, cpu: 6, fps: 60, resolution: 720, width: 1280, height: 720, dpiSetting: 0, orientation: 'landscape' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: true, sound: 'off' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: true, gles32: false,
+        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: true, playStorePartial: false, gles32: false,
         proxy: { enabled: true, server: 'socks5://10.0.2.2:7890', apps: ['com.hypergryph.arknights', 'com.google.android.gms'], health: 'ok' as ProxyHealth, summary: '已生效 · 2 个应用 → socks5://10.0.2.2:7890' },
         disk: { usedGb: 24.8, freeGb: 231.2, totalGb: 256, low: false, warning: '' },
       },
@@ -474,9 +571,9 @@ function demoFixture() {
         index: 1, name: 'mas_1', title: 'NIKKE · 竖屏日常', gameTag: 'Portrait Game', scene: 'portrait_game' as SceneKey, sceneHud: 'STAGE 14-8',
         status: 'online' as InstanceStatus, headless: false, diagMode: false, bootProgress: 0, bootStep: '', uptimeMin: 58, pid: 10384,
         serial: 'emulator-20010', adb: '127.0.0.1:20011', adbPort: 20011, grpcPort: 20012,
-        shmReady: true, shotUrl: '',
+        shmReady: true, shotUrl: '', shotSource: 'shm' as ShotSource,
         config: { memoryMb: 6144, cpu: 6, fps: 60, resolution: 1080, width: 1080, height: 1920, dpiSetting: 0, orientation: 'portrait' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: true, sound: 'window' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'installed', playStore: true, gles32: true,
+        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'installed', playStore: true, playStorePartial: false, gles32: true,
         proxy: { enabled: true, server: 'socks5://10.0.2.2:7890', apps: ['com.proximabeta.nikke'], health: 'ok' as ProxyHealth, summary: '已生效 · 1 个应用 → socks5://10.0.2.2:7890' },
         disk: { usedGb: 36.4, freeGb: 219.6, totalGb: 256, low: false, warning: '' },
       },
@@ -485,9 +582,9 @@ function demoFixture() {
         status: 'starting' as InstanceStatus, headless: true, diagMode: false, bootProgress: 68,
         bootStep: '正在做开机后调优 · 注入 Vulkan 与 ARM 转译层（已 22 秒）', uptimeMin: 0.4, pid: 11754,
         serial: 'emulator-20020', adb: '127.0.0.1:20021', adbPort: 20021, grpcPort: 20022,
-        shmReady: false, shotUrl: '',
+        shmReady: false, shotUrl: '', shotSource: '' as ShotSource,
         config: { memoryMb: 6144, cpu: 4, fps: 60, resolution: 720, width: 1280, height: 720, dpiSetting: 0, orientation: 'landscape' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: false, sound: 'off' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: false, gles32: false,
+        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: false, playStorePartial: false, gles32: false,
         proxy: { enabled: false, server: '', apps: [], health: 'off' as ProxyHealth, summary: '' },
         disk: { usedGb: 18.6, freeGb: 237.4, totalGb: 256, low: false, warning: '' },
       },
@@ -495,9 +592,9 @@ function demoFixture() {
         index: 3, name: 'mas_3', title: '星穹铁道 · 日常挂机', gameTag: 'Star Rail', scene: 'starrail' as SceneKey, sceneHud: 'AUTO BATTLE · x2',
         status: 'online' as InstanceStatus, headless: true, diagMode: false, bootProgress: 0, bootStep: '', uptimeMin: 19, pid: 13125,
         serial: 'emulator-20030', adb: '127.0.0.1:20031', adbPort: 20031, grpcPort: 20032,
-        shmReady: true, shotUrl: '',
+        shmReady: true, shotUrl: '', shotSource: 'shm' as ShotSource,
         config: { memoryMb: 8192, cpu: 6, fps: 60, resolution: 1080, width: 1920, height: 1080, dpiSetting: 280, orientation: 'landscape' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: true, sound: 'off' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'installed', playStore: true, gles32: false,
+        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'installed', playStore: true, playStorePartial: false, gles32: false,
         proxy: { enabled: true, server: 'socks5://10.0.2.2:7890', apps: ['com.miHoYo.hkrpg', 'com.google.android.gms'], health: 'err' as ProxyHealth, summary: '代理端口 127.0.0.1:7890 未响应（名单内应用已断网保护）' },
         disk: { usedGb: 41.2, freeGb: 214.8, totalGb: 256, low: false, warning: '' },
       },
@@ -505,9 +602,9 @@ function demoFixture() {
         index: 4, name: 'mas_4', title: '碧蓝航线 · 活动捞船', gameTag: 'Azur Lane', scene: 'azurlane' as SceneKey, sceneHud: 'STANDBY',
         status: 'offline' as InstanceStatus, headless: false, diagMode: false, bootProgress: 0, bootStep: '', uptimeMin: 0, pid: 0,
         serial: 'emulator-20040', adb: '127.0.0.1:20041', adbPort: 20041, grpcPort: 20042,
-        shmReady: false, shotUrl: '',
+        shmReady: false, shotUrl: '', shotSource: '' as ShotSource,
         config: { memoryMb: 4096, cpu: 4, fps: 30, resolution: 720, width: 1280, height: 720, dpiSetting: 0, orientation: 'landscape' as Orientation, diskMode: 'manual' as DiskMode, diskGb: 48, appKeepalive: false, sound: 'off' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: false, gles32: false,
+        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: false, playStorePartial: false, gles32: false,
         proxy: { enabled: false, server: '', apps: [], health: 'off' as ProxyHealth, summary: '' },
         disk: { usedGb: 45.2, freeGb: 1.8, totalGb: 47, low: true, warning: '数据盘仅剩 1.8 GB（共 47.0 GB），建议切换自动扩盘或整理磁盘' },
       },
@@ -515,9 +612,9 @@ function demoFixture() {
         index: 6, name: 'mas_6', title: '终末地 · 竖屏调试', gameTag: 'Endfield', scene: 'endfield' as SceneKey, sceneHud: 'AIC PROTOCOL',
         status: 'offline' as InstanceStatus, headless: false, diagMode: true, bootProgress: 0, bootStep: '', uptimeMin: 0, pid: 0,
         serial: 'emulator-20060', adb: '127.0.0.1:20061', adbPort: 20061, grpcPort: 20062,
-        shmReady: false, shotUrl: '',
+        shmReady: false, shotUrl: '', shotSource: '' as ShotSource,
         config: { memoryMb: 8192, cpu: 6, fps: 60, resolution: 720, width: 720, height: 1280, dpiSetting: 0, orientation: 'portrait' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: false, sound: 'always' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'pending', playStore: false, gles32: true,
+        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'pending', playStore: false, playStorePartial: false, gles32: true,
         proxy: { enabled: false, server: '', apps: [], health: 'off' as ProxyHealth, summary: '' },
         disk: { usedGb: 12.1, freeGb: 243.9, totalGb: 256, low: false, warning: '' },
       },
@@ -554,6 +651,14 @@ function demoFixture() {
 export function createModAVDStore(): ModAVDStore {
   const params = new URLSearchParams(window.location.search)
   const forceMock = params.get('mock') === '1' || params.get('chrome') === 'clean'
+  const savedViewMode = (() => {
+    try {
+      const v = localStorage.getItem('modavd.viewMode')
+      return v === 'list' ? 'list' : 'card'
+    } catch {
+      return 'card'
+    }
+  })() as ViewMode
 
   // Start 100% clean (zero mock data in production); only seed fixtures when explicitly in mock mode.
   const state = reactive<ModAVDState>({
@@ -575,7 +680,9 @@ export function createModAVDStore(): ModAVDStore {
     diskCheckSummary: '',
     searchQuery: '',
     statusFilter: 'all',
+    viewMode: savedViewMode,
     selectedIndex: null,
+    lastCollect: null,
     managerSettings: {
       loaded: false,
       updateSource: 'github',
@@ -591,6 +698,7 @@ export function createModAVDStore(): ModAVDStore {
       updatable: true,
       notUpdatableReason: '',
       lastUpdateError: '',
+      lastUpdateAdvice: '',
       message: '',
       language: 'auto',
       systemLanguage: '',
@@ -604,6 +712,78 @@ export function createModAVDStore(): ModAVDStore {
   })
 
   const proxyMarks = new Map<number, RawProxyMark>()
+
+  // #361: Per-instance screenshot scheduler (SHM 1s focused / 2.5s unfocused; ADB 5s focused / paused unfocused; paused on modal/hidden)
+  interface ShotTracker {
+    inFlight: boolean
+    nextAt: number
+    failCount: number
+    source: ShotSource
+    blobUrl: string
+  }
+  const shotTrackers = new Map<number, ShotTracker>()
+  let shotsPaused = false
+
+  function setShotsPaused(paused: boolean): void {
+    shotsPaused = paused
+  }
+
+  function setViewMode(mode: ViewMode): void {
+    state.viewMode = mode
+    try { localStorage.setItem('modavd.viewMode', mode) } catch { /* ignore */ }
+  }
+
+  async function pullInstanceShot(inst: Instance): Promise<void> {
+    let tr = shotTrackers.get(inst.index)
+    if (!tr) {
+      tr = { inFlight: false, nextAt: 0, failCount: 0, source: inst.shotSource || (inst.shmReady ? 'shm' : 'adb'), blobUrl: '' }
+      shotTrackers.set(inst.index, tr)
+    }
+    const now = Date.now()
+    if (tr.inFlight || now < tr.nextAt) return
+    const focused = document.hasFocus()
+    // #361: ADB shots do NOT refresh when window is unfocused
+    if (!focused && tr.source !== 'shm') return
+
+    tr.inFlight = true
+    try {
+      const res = await fetch(`/api/instances/${inst.index}/screenshot`, { credentials: 'same-origin', cache: 'no-store' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const headerSrc = (res.headers.get('X-Shot-Source') || '').toLowerCase()
+      tr.source = headerSrc === 'shm' ? 'shm' : (headerSrc === 'adb' ? 'adb' : (inst.shmReady ? 'shm' : 'adb'))
+      const blob = await res.blob()
+      const nextUrl = URL.createObjectURL(blob)
+      if (tr.blobUrl) URL.revokeObjectURL(tr.blobUrl)
+      tr.blobUrl = nextUrl
+      inst.shotUrl = nextUrl
+      inst.shotSource = tr.source
+      tr.failCount = 0
+      const interval = tr.source === 'shm' ? (document.hasFocus() ? 1000 : 2500) : 5000
+      tr.nextAt = Date.now() + interval
+    } catch {
+      tr.failCount = Math.min(tr.failCount + 1, 5)
+      const backoff = Math.min(30000, 3000 * (2 ** (tr.failCount - 1)))
+      tr.nextAt = Date.now() + backoff
+    } finally {
+      tr.inFlight = false
+    }
+  }
+
+  function tickScreenshots(): void {
+    if (!state.liveMode || document.hidden || shotsPaused) return
+    for (const inst of state.instances) {
+      if (inst.status === 'online') {
+        void pullInstanceShot(inst)
+      } else {
+        const tr = shotTrackers.get(inst.index)
+        if (tr?.blobUrl) {
+          URL.revokeObjectURL(tr.blobUrl)
+          tr.blobUrl = ''
+        }
+        inst.shotUrl = ''
+      }
+    }
+  }
 
   function loadMockData(): void {
     const f = demoFixture()
@@ -650,13 +830,19 @@ export function createModAVDStore(): ModAVDStore {
     state.loaded = true
     state.loadError = ''
     if (payload.root !== undefined) state.root = payload.root
-    if (payload.version !== undefined) state.version = payload.version
-    if (payload.build_id !== undefined) state.buildId = payload.build_id
+    if (payload.version !== undefined && payload.version !== '') state.version = payload.version
+    if (payload.build_id !== undefined && payload.build_id !== '') state.buildId = payload.build_id
     if (payload.adb_server_port) state.adbPort = payload.adb_server_port
-    const prevShots = new Map(state.instances.map((i) => [i.index, i.shotUrl]))
-    state.instances = payload.instances.map((raw) =>
-      mapInstance(raw, prevShots.get(raw.index) || '', proxyMarks.get(raw.index) || null),
-    )
+    const prevMap = new Map(state.instances.map((i) => [i.index, i]))
+    state.instances = payload.instances.map((raw) => {
+      const prev = prevMap.get(raw.index)
+      return mapInstance(
+        raw,
+        prev?.shotUrl || '',
+        prev?.shotSource || '',
+        proxyMarks.get(raw.index) || null,
+      )
+    })
     const firstWithHostFree = payload.instances.find((i) => (i.data_space?.host_free_bytes ?? 0) > 0)
     if (firstWithHostFree?.data_space?.host_free_bytes) {
       state.hostFreeGb = +(firstWithHostFree.data_space.host_free_bytes / 2 ** 30).toFixed(1)
@@ -723,10 +909,26 @@ export function createModAVDStore(): ModAVDStore {
     ms.message = u.message || ''
     if (u.error?.message) {
       ms.lastUpdateError = u.error.message
+      ms.lastUpdateAdvice = u.error.advice || ''
     } else if (u.last_result && u.last_result.action && !u.last_result.ok) {
       ms.lastUpdateError = u.last_result.error || '更新未成功'
+      ms.lastUpdateAdvice = u.last_result.advice || ''
     } else {
       ms.lastUpdateError = ''
+      ms.lastUpdateAdvice = ''
+    }
+  }
+
+  function recordCollectResult(raw: RawJob): void {
+    if (raw.kind !== 'collect-info' || raw.state !== 'done' || !raw.result) return
+    const bytes = raw.result.zip_bytes || 0
+    state.lastCollect = {
+      jobId: raw.id,
+      zipPath: raw.result.zip_path || '',
+      zipBytes: bytes,
+      zipSize: raw.result.zip_size || (bytes > 0 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : ''),
+      privacyNote: raw.result.privacy_note || '',
+      over25Mb: bytes > 25 * 1024 * 1024,
     }
   }
 
@@ -741,6 +943,7 @@ export function createModAVDStore(): ModAVDStore {
     const pct = raw.progress?.total
       ? Math.round(((raw.progress.done ?? 0) / raw.progress.total) * 100)
       : (raw.state === 'done' ? 100 : 0)
+    recordCollectResult(raw)
     return {
       id: raw.id,
       kind: raw.kind,
@@ -788,8 +991,10 @@ export function createModAVDStore(): ModAVDStore {
     apiJson<RawInfoPayload>('GET', '/api/info').then((info) => {
       if (!info) return
       if (info.version && !state.version) state.version = String(info.version).replace(/^v/, '')
-      if (info.root?.path && !state.root) state.root = info.root.path
-      if (info.root?.emulator_version && !state.buildId) state.buildId = String(info.root.emulator_version)
+      const rootDir = info.root?.root || info.root?.path
+      if (rootDir && !state.root) state.root = rootDir
+      const buildId = info.root?.build_id || info.root?.emulator_version
+      if (buildId && !state.buildId) state.buildId = String(buildId)
     }).catch(() => {})
     apiJson<RawCheckPayload>('GET', '/api/check').then(applyCheck).catch(() => { state.checkLoaded = true })
     apiJson<RawComponentsPayload>('GET', '/api/components').then(applyComponents).catch(() => { state.componentsLoaded = true })
@@ -834,15 +1039,19 @@ export function createModAVDStore(): ModAVDStore {
       })
       es.addEventListener('job', (ev: MessageEvent<string>) => {
         try {
-          const j = mapJob(JSON.parse(ev.data) as RawJob)
+          const raw = JSON.parse(ev.data) as RawJob
+          const j = mapJob(raw)
           const idx = state.jobs.findIndex((x) => x.id === j.id)
           if (idx >= 0) state.jobs[idx] = j
           else state.jobs.unshift(j)
           const inst = state.instances.find((x) => x.index === j.instanceIndex)
           if (inst && j.kind === 'start' && j.state === 'running') {
             inst.status = 'starting'
-            inst.bootProgress = j.progress
-            inst.bootStep = j.message
+            if (j.progress > 0) inst.bootProgress = j.progress
+            if (j.message) inst.bootStep = j.message
+          }
+          if (j.kind === 'components' && j.state === 'done') {
+            void refreshCheck(true)
           }
         } catch { /* ignore */ }
       })
@@ -860,27 +1069,21 @@ export function createModAVDStore(): ModAVDStore {
       })
     } catch { /* ignore */ }
 
-    // Live screenshot refresher (~1.5s for online instances, #361)
-    setInterval(() => {
-      if (document.hidden || !state.liveMode) return
-      const ts = Date.now()
-      for (const inst of state.instances) {
-        if (inst.status === 'online') {
-          inst.shotUrl = `/api/instances/${inst.index}/screenshot?t=${ts}`
-        } else {
-          inst.shotUrl = ''
-        }
-      }
-    }, 1500)
+    // #361: Adaptive screenshot loop (checks every 400ms against per-instance SHM/ADB/focus cadence)
+    setInterval(tickScreenshots, 400)
+    window.addEventListener('focus', tickScreenshots)
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) tickScreenshots()
+    })
   }
 
   const stats = computed<ModAVDStats>(() => {
     const total = state.instances.length
     const online = state.instances.filter((i) => i.status === 'online').length
-    const starting = state.instances.filter((i) => i.status === 'starting').length
+    const starting = state.instances.filter((i) => i.status === 'starting' || i.status === 'creating').length
     const activeMemGb = Math.round(
       state.instances
-        .filter((i) => i.status !== 'offline')
+        .filter((i) => i.status !== 'offline' && i.status !== 'create_failed')
         .reduce((acc, i) => acc + i.config.memoryMb, 0) / 1024,
     )
     const runningJobs = state.jobs.filter((j) => j.state === 'running').length
@@ -889,7 +1092,9 @@ export function createModAVDStore(): ModAVDStore {
     const proxyErrorCount = state.instances.filter((i) => i.proxy.health === 'err').length
     const passedChecks = state.diagnostics.filter((d) => d.ok).length
     const totalChecks = state.diagnostics.length
+    const blockingFailedCount = state.diagnostics.filter((d) => d.blocking && !d.ok).length
     const allChecksPass = totalChecks > 0 && passedChecks === totalChecks
+    const missingRequired = state.components.filter((c) => !c.optional && !c.installed).length
     const missingOptional = state.components.filter((c) => !c.installed).length
     const used = new Set(state.instances.map((i) => i.index))
     let nextFreeIndex = 0
@@ -897,8 +1102,8 @@ export function createModAVDStore(): ModAVDStore {
     const nextAdbPort = 20001 + nextFreeIndex * 10
     return {
       total, online, starting, activeMemGb, runningJobs, failedJobs,
-      lowDiskCount, proxyErrorCount, passedChecks, totalChecks,
-      allChecksPass, missingOptional, nextFreeIndex, nextAdbPort,
+      lowDiskCount, proxyErrorCount, passedChecks, totalChecks, blockingFailedCount,
+      allChecksPass, missingRequired, missingOptional, nextFreeIndex, nextAdbPort,
     }
   })
 
@@ -906,7 +1111,7 @@ export function createModAVDStore(): ModAVDStore {
     const q = state.searchQuery.trim().toLowerCase()
     return state.instances.filter((inst) => {
       if (state.statusFilter === 'online' && inst.status !== 'online') return false
-      if (state.statusFilter === 'busy' && inst.status !== 'starting') return false
+      if (state.statusFilter === 'busy' && inst.status !== 'starting' && inst.status !== 'creating') return false
       if (state.statusFilter === 'offline' && inst.status !== 'offline') return false
       if (!q) return true
       return (
@@ -925,7 +1130,7 @@ export function createModAVDStore(): ModAVDStore {
           flashNotice(`${inst.title} 已发起${force ? '强制' : ''}关机`)
         } else if (inst.status === 'offline') {
           inst.status = 'starting'
-          inst.bootProgress = 12
+          inst.bootProgress = 0
           inst.bootStep = '正在拉起模拟器…'
           await apiJson('POST', `/api/instances/${inst.index}/start`, {})
           flashNotice(`${inst.title} 正在开机`)
@@ -960,7 +1165,7 @@ export function createModAVDStore(): ModAVDStore {
           dpi: payload.dpiSetting || 0,
           orientation: payload.orientation,
         }
-        if (payload.diskMode === 'manual') body.data_partition_gb = payload.diskGb
+        if (payload.diskMode === 'manual') body.data_partition_gb = Math.max(16, Math.round(payload.diskGb || 64))
         await apiJson('POST', '/api/instances', body)
         flashNotice(`已开始创建实例「${payload.title.trim() || `实例 ${stats.value.nextFreeIndex}`}」`)
       } catch (e) {
@@ -973,23 +1178,23 @@ export function createModAVDStore(): ModAVDStore {
     const isPortrait = payload.orientation === 'portrait'
     const shortSide = payload.resolution === 1080 ? 1080 : 720
     const longSide = payload.resolution === 1080 ? 1920 : 1280
+    const gb = payload.diskMode === 'auto' ? 256 : Math.max(16, Math.round(payload.diskGb || 64))
     state.instances.push({
       index: nextIdx, name: `mas_${nextIdx}`, title: payload.title.trim() || `新实例 ${nextIdx}`,
       gameTag: '', scene: isPortrait ? 'portrait_game' : 'arknights', sceneHud: '', status: 'offline',
       headless: false, diagMode: false, bootProgress: 0, bootStep: '', uptimeMin: 0, pid: 0,
       serial: `emulator-${consolePort}`, adb: `127.0.0.1:${consolePort + 1}`,
-      adbPort: consolePort + 1, grpcPort: consolePort + 2, shmReady: false, shotUrl: '',
+      adbPort: consolePort + 1, grpcPort: consolePort + 2, shmReady: false, shotUrl: '', shotSource: '',
       config: {
         memoryMb: payload.memoryMb, cpu: payload.cpu, fps: payload.fps,
         resolution: payload.resolution, width: isPortrait ? shortSide : longSide,
         height: isPortrait ? longSide : shortSide, dpiSetting: payload.dpiSetting,
-        orientation: payload.orientation, diskMode: payload.diskMode,
-        diskGb: payload.diskMode === 'auto' ? 256 : payload.diskGb,
-        appKeepalive: payload.appKeepalive, sound: payload.sound,
+        orientation: payload.orientation, diskMode: payload.diskMode, diskGb: gb,
+        appKeepalive: false, sound: 'off',
       },
-      renderer: '', bridge: 'installed', playStore: false, gles32: false,
+      renderer: '', bridge: 'installed', playStore: false, playStorePartial: false, gles32: false,
       proxy: { enabled: false, server: '', apps: [], health: 'off', summary: '' },
-      disk: { usedGb: 0, freeGb: 256, totalGb: 256, low: false, warning: '' },
+      disk: { usedGb: 0, freeGb: gb, totalGb: gb, low: false, warning: '' },
     })
   }
 
@@ -1100,14 +1305,50 @@ export function createModAVDStore(): ModAVDStore {
     try { await apiJson('POST', '/api/open', { what: 'root' }) } catch { /* ignore */ }
   }
 
-  async function collectDiagnostics(): Promise<void> {
+  // #382: Prefer backend /api/open homepage (opens system default browser), fallback to window.open if backend predates #262
+  async function openHomepage(): Promise<void> {
+    const url = 'https://github.com/ModAVD/ModAVD'
+    if (state.liveMode) {
+      try {
+        await apiJson('POST', '/api/open', { what: 'homepage' })
+        return
+      } catch {
+        // Fallback when running against a backend without "homepage" support yet
+      }
+    }
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+
+  async function openCollectFolder(jobId: string): Promise<void> {
+    if (!state.liveMode || !jobId) return
+    try {
+      await apiJson('POST', '/api/open', { what: 'collect-info', job: jobId })
+    } catch (e) {
+      flashNotice(`打开目录失败：${errorMessage(e)}`)
+    }
+  }
+
+  async function collectDiagnostics(selectedIndexes?: number[]): Promise<void> {
     if (!state.liveMode) {
-      flashNotice('演示模式：生产环境将调用 /api/diag/collect')
+      const count = selectedIndexes ? selectedIndexes.length : state.instances.length
+      flashNotice(`演示模式：已模拟收集 ${count} 台实例的问题包`)
       return
     }
     try {
-      await apiJson('POST', '/api/diag/collect', {})
-      flashNotice('已开始收集问题诊断包，可在活动日志查看进度')
+      // Send {} on current main backend (if future #259 supports instances filter, retry gracefully)
+      const body = selectedIndexes && selectedIndexes.length > 0 && selectedIndexes.length < state.instances.length
+        ? { instances: selectedIndexes }
+        : {}
+      try {
+        await apiJson('POST', '/api/diag/collect', body)
+      } catch {
+        if ('instances' in body) {
+          await apiJson('POST', '/api/diag/collect', {})
+        } else {
+          throw new Error('收集问题信息失败')
+        }
+      }
+      flashNotice('已开始收集问题诊断包，可在问题反馈页或活动日志查看进度')
     } catch (e) {
       flashNotice(`收集失败：${errorMessage(e)}`)
     }
@@ -1138,6 +1379,64 @@ export function createModAVDStore(): ModAVDStore {
     }
   }
 
+  async function getComponentSource(): Promise<ComponentSourceState> {
+    if (!state.liveMode) return { source: 'auto', mirrorUrls: [], configured: false }
+    const res = await apiJson<{ source?: ComponentSource; mirror_urls?: string[]; configured?: boolean }>('GET', '/api/components/source')
+    return {
+      source: res?.source || 'auto',
+      mirrorUrls: Array.isArray(res?.mirror_urls) ? res.mirror_urls : [],
+      configured: !!res?.configured,
+    }
+  }
+
+  async function saveComponentSource(source: ComponentSource, mirrorUrls: string[]): Promise<ComponentSourceState> {
+    if (!state.liveMode) return { source, mirrorUrls, configured: true }
+    const body = source === 'custom' ? { source, mirror_urls: mirrorUrls } : { source }
+    const res = await apiJson<{ source?: ComponentSource; mirror_urls?: string[]; configured?: boolean }>('PUT', '/api/components/source', body)
+    return {
+      source: res?.source || source,
+      mirrorUrls: Array.isArray(res?.mirror_urls) ? res.mirror_urls : mirrorUrls,
+      configured: !!res?.configured,
+    }
+  }
+
+  async function getComponentLicense(source: ComponentSource, mirrorUrls: string[]): Promise<ComponentLicenseInfo> {
+    if (!state.liveMode) {
+      return {
+        source: '演示许可源',
+        sha256: '0'.repeat(64),
+        text: '演示模式：生产环境下会从所选下载源拉取完整的 Android SDK 许可协议并核验 SHA-256。',
+      }
+    }
+    const q = new URLSearchParams({ source })
+    if (source === 'custom') {
+      for (const u of mirrorUrls) q.append('mirror_urls', u)
+    }
+    const res = await apiJson<{ text?: string; source?: string; sha256?: string }>('GET', `/api/components/license?${q.toString()}`)
+    return {
+      text: res?.text || '',
+      source: res?.source || source,
+      sha256: res?.sha256 || '',
+    }
+  }
+
+  async function fetchComponents(payload: FetchComponentsPayload): Promise<void> {
+    if (!state.liveMode) {
+      flashNotice('演示模式：生产环境将保存下载源并调用 /api/components/fetch')
+      return
+    }
+    await saveComponentSource(payload.source, payload.mirrorUrls)
+    const body: Record<string, unknown> = {
+      accept_license: true,
+      source: payload.source,
+      license_sha256: payload.licenseSha256,
+      play_store: payload.playStore,
+    }
+    if (payload.source === 'custom') body.mirror_urls = payload.mirrorUrls
+    await apiJson('POST', '/api/components/fetch', body)
+    flashNotice('已开始下载并补全组件，可在活动日志查看进度')
+  }
+
   function formatUptime(mins: number): string {
     if (!mins || mins <= 0) return '已关机'
     if (mins < 1) return `${Math.round(mins * 60)} 秒`
@@ -1150,6 +1449,9 @@ export function createModAVDStore(): ModAVDStore {
     state,
     stats,
     filteredInstances,
+    flashNotice,
+    setShotsPaused,
+    setViewMode,
     initLiveBackend,
     refreshCheck,
     togglePower,
@@ -1162,9 +1464,15 @@ export function createModAVDStore(): ModAVDStore {
     togglePlayStore,
     setLocalePreference,
     openRootFolder,
+    openHomepage,
+    openCollectFolder,
     collectDiagnostics,
     copyReportConfig,
     trimDisk,
+    getComponentSource,
+    saveComponentSource,
+    getComponentLicense,
+    fetchComponents,
     formatUptime,
   }
 }

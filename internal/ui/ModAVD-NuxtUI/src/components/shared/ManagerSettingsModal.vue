@@ -76,7 +76,7 @@ function onSelectLanguage(val: unknown): void {
 </script>
 
 <template>
-  <!-- #369 #378 #379 #380 #381: Gear settings dialog (no current version, no component source, silent source switch) -->
+  <!-- #367 #369 #378 #379 #380 #381: Gear settings dialog -->
   <UModal
     :open="open"
     title="设置"
@@ -131,11 +131,13 @@ function onSelectLanguage(val: unknown): void {
             {{ ms.notUpdatableReason }}
           </div>
 
+          <!-- #380: Show last update failure with reason and advice -->
           <div
             v-if="ms.lastUpdateError"
-            class="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
+            class="space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
           >
-            上次更新没成功：{{ ms.lastUpdateError }}
+            <p class="font-medium">上次更新没成功：{{ ms.lastUpdateError }}</p>
+            <p v-if="ms.lastUpdateAdvice" class="text-[11px] opacity-90">建议：{{ ms.lastUpdateAdvice }}</p>
           </div>
 
           <!-- #378: Silent switch between GitHub / Mirror酱 without toast spam -->
@@ -220,6 +222,25 @@ function onSelectLanguage(val: unknown): void {
               </div>
               <p class="text-[11px] text-(--ui-text-muted)">支持在浅色与深色模式下随时切换，弹窗均保持不透明。</p>
             </div>
+          </div>
+
+          <!-- #367: Root directory row in Settings as well -->
+          <div class="flex items-center justify-between gap-3 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-(--ui-text-highlighted)">根目录</p>
+              <p class="mt-0.5 truncate font-mono text-[11px] text-(--ui-text-muted)" :title="store.state.root">
+                {{ store.state.root || '未知目录' }}
+              </p>
+            </div>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-folder-open"
+              label="打开文件夹"
+              class="shrink-0"
+              @click="store.openRootFolder()"
+            />
           </div>
         </div>
       </div>

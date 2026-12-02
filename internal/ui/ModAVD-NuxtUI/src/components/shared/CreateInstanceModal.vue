@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
-import type { CreateInstancePayload, ModAVDStore, Orientation, SoundMode } from '../../data/store'
+import type { CreateInstancePayload, ModAVDStore, Orientation } from '../../data/store'
 
 const props = withDefaults(defineProps<{
   open?: boolean
@@ -24,8 +24,6 @@ const form = reactive<CreateInstancePayload>({
   orientation: 'landscape',
   diskMode: 'auto',
   diskGb: 64,
-  appKeepalive: true,
-  sound: 'off', // off | window | always (#373)
 })
 
 const memoryOptions = [
@@ -68,12 +66,6 @@ const dpiOptions = computed(() => {
 const orientationOptions: Array<{ label: string; value: Orientation }> = [
   { label: '横屏', value: 'landscape' },
   { label: '竖屏', value: 'portrait' },
-]
-
-const soundOptions: Array<{ value: SoundMode; label: string }> = [
-  { value: 'off', label: '不开启' },
-  { value: 'window', label: '只在带窗口时开启' },
-  { value: 'always', label: '一直开启' },
 ]
 
 const vulkanBadge = computed<{ text: string; color: 'primary' | 'warning' | 'neutral' }>(() => {
@@ -141,32 +133,11 @@ function submit(): void {
           <p class="text-[11px] text-(--ui-text-muted)">下次开机生效；自动化工具里的分辨率也要跟着改。</p>
         </div>
 
-        <!-- #373: Sound 3-way segmented control -->
-        <div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-3.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p class="text-xs font-semibold text-(--ui-text-highlighted)">声音输出</p>
-              <p class="text-[11px] text-(--ui-text-muted)">创建后可在实例设置里随时调整（当前后端开关支持开启/关闭）</p>
-            </div>
-            <div class="inline-flex rounded-lg border border-(--ui-border) bg-(--ui-bg-elevated) p-0.5">
-              <UButton
-                v-for="opt in soundOptions"
-                :key="opt.value"
-                size="xs"
-                :color="form.sound === opt.value ? 'primary' : 'neutral'"
-                :variant="form.sound === opt.value ? 'solid' : 'ghost'"
-                :label="opt.label"
-                @click="form.sound = opt.value"
-              />
-            </div>
-          </div>
-        </div>
-
         <!-- Balanced Bottom Two-Column Boxes (Opaque) -->
         <div class="grid gap-4 sm:grid-cols-2">
           <div class="flex flex-col justify-between rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
-            <div>
-              <div class="mb-2.5 flex items-center justify-between gap-2">
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
                 <span class="text-xs font-semibold text-(--ui-text-highlighted)">数据盘模式</span>
                 <UBadge color="success" variant="soft" size="xs">推荐自动扩盘</UBadge>
               </div>
@@ -188,28 +159,40 @@ function submit(): void {
                   @click="form.diskMode = 'manual'"
                 />
               </div>
+              <div v-if="form.diskMode === 'manual'" class="flex items-center gap-2 pt-0.5">
+                <span class="shrink-0 text-xs text-(--ui-text-toned)">容量上限 (GB)</span>
+                <UInput
+                  v-model.number="form.diskGb"
+                  type="number"
+                  :min="16"
+                  :max="512"
+                  size="xs"
+                  class="w-24 font-mono"
+                />
+                <span class="text-[11px] text-(--ui-text-muted)">16–512 GB</span>
+              </div>
             </div>
             <p class="mt-2.5 text-[11px] leading-relaxed text-(--ui-text-muted)">
-              按实际写入动态占用宿主盘，支持 fstrim 回收空闲空间。
+              {{ form.diskMode === 'auto' ? '按实际写入动态占用宿主盘，支持 fstrim 回收空闲空间。' : '手动固定数据分区大小，之后只可调大或切回自动扩盘。' }}
             </p>
           </div>
 
           <div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
             <div class="mb-2 flex items-center justify-between gap-2">
-              <span class="text-xs font-semibold text-(--ui-text-highlighted)">运行与生态说明</span>
-              <UBadge color="neutral" variant="soft" size="xs">建好后可改</UBadge>
+              <span class="text-xs font-semibold text-(--ui-text-highlighted)">建后可配置项</span>
+              <UBadge color="neutral" variant="soft" size="xs">实例设置</UBadge>
             </div>
-            <div class="divide-y divide-(--ui-border)">
+            <div class="divide-y divide-(--ui-border) text-xs">
               <div class="flex items-center justify-between gap-3 py-2 first:pt-0">
                 <div class="min-w-0">
-                  <p class="text-xs font-medium text-(--ui-text-highlighted)">应用保活</p>
-                  <p class="text-[11px] text-(--ui-text-muted)">创建完成后可在「实例设置」开启</p>
+                  <p class="font-medium text-(--ui-text-highlighted)">声音与后台应用保活</p>
+                  <p class="text-[11px] text-(--ui-text-muted)">默认关闭声音；建好后可在「实例设置」随时修改</p>
                 </div>
-                <USwitch v-model="form.appKeepalive" />
+                <UBadge color="neutral" variant="subtle" size="xs" class="shrink-0 whitespace-nowrap">建后可改</UBadge>
               </div>
               <div class="flex items-center justify-between gap-3 py-2 last:pb-0">
                 <div class="min-w-0">
-                  <p class="text-xs font-medium text-(--ui-text-highlighted)">Google Play 商店</p>
+                  <p class="font-medium text-(--ui-text-highlighted)">Google Play 商店</p>
                   <p class="text-[11px] text-(--ui-text-muted)">创建完成后在「实例设置 → 生态与存储」按需补全</p>
                 </div>
                 <UBadge color="neutral" variant="subtle" size="xs" class="shrink-0 whitespace-nowrap">建后补全</UBadge>

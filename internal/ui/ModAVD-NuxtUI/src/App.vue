@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watchEffect } from 'vue'
+import CollectDiagnosticsModal from './components/shared/CollectDiagnosticsModal.vue'
+import ComponentsFetchModal from './components/shared/ComponentsFetchModal.vue'
 import CreateInstanceModal from './components/shared/CreateInstanceModal.vue'
 import InstanceSettingsModal from './components/shared/InstanceSettingsModal.vue'
 import ManagerSettingsModal from './components/shared/ManagerSettingsModal.vue'
@@ -28,8 +30,13 @@ const initialDesign: DesignVariant = isDesignVariant(paramDesign)
 const initialTheme = params.has('theme')
   ? params.get('theme') === 'dark'
   : (savedTheme ? savedTheme === 'dark' : Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches))
+
+// #381: Support legacy deep links ?open=check and ?open=update
+const openParam = params.get('open') || ''
 const paramView = params.get('view')
-const initialView: ActiveView = isActiveView(paramView) ? paramView : 'instances'
+const initialView: ActiveView = openParam === 'check'
+  ? 'diagnostics'
+  : (isActiveView(paramView) ? paramView : 'instances')
 const initialDialog = params.get('dialog') || ''
 const cleanChrome = params.get('chrome') === 'clean'
 
@@ -38,7 +45,10 @@ const isDark = ref<boolean>(initialTheme)
 const activeView = ref<ActiveView>(initialView)
 const createOpen = ref<boolean>(initialDialog === 'create')
 const settingsOpen = ref<boolean>(initialDialog === 'settings')
-const managerSettingsOpen = ref<boolean>(initialDialog === 'manager-settings')
+const managerSettingsOpen = ref<boolean>(initialDialog === 'manager-settings' || openParam === 'update')
+const componentsFetchOpen = ref<boolean>(initialDialog === 'components-fetch')
+const collectOpen = ref<boolean>(initialDialog === 'collect')
+const collectPreselectIndex = ref<number | null>(null)
 
 const store = createModAVDStore()
 const settingsTarget = ref<Instance | null>(store.state.instances[0] ?? null)
@@ -54,6 +64,16 @@ watchEffect(() => {
   } catch { /* ignore */ }
 })
 
+// #361: Pause live screenshot refreshes whenever any modal covers the workspace
+watchEffect(() => {
+  const anyModal = createOpen.value
+    || settingsOpen.value
+    || managerSettingsOpen.value
+    || componentsFetchOpen.value
+    || collectOpen.value
+  store.setShotsPaused(anyModal)
+})
+
 onMounted(() => {
   void store.initLiveBackend()
   if (params.has('select')) {
@@ -65,6 +85,11 @@ onMounted(() => {
 function openSettings(inst: Instance): void {
   settingsTarget.value = inst
   settingsOpen.value = true
+}
+
+function openCollect(preselect: number | null = null): void {
+  collectPreselectIndex.value = preselect
+  collectOpen.value = true
 }
 
 const designOptions: Array<{ id: DesignVariant; label: string }> = [
@@ -85,6 +110,8 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @open-create="createOpen = true"
       @open-settings="openSettings"
       @open-manager-settings="managerSettingsOpen = true"
+      @open-components-fetch="componentsFetchOpen = true"
+      @open-collect="openCollect"
     />
     <V1LiquidGlass
       v-else
@@ -96,6 +123,8 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @open-create="createOpen = true"
       @open-settings="openSettings"
       @open-manager-settings="managerSettingsOpen = true"
+      @open-components-fetch="componentsFetchOpen = true"
+      @open-collect="openCollect"
     />
 
     <!-- Shared Opaque Interactive Modals -->
@@ -114,6 +143,12 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       :is-dark="isDark"
       @update:design="design = $event"
       @toggle-theme="isDark = !isDark"
+    />
+    <ComponentsFetchModal v-model:open="componentsFetchOpen" :store="store" />
+    <CollectDiagnosticsModal
+      v-model:open="collectOpen"
+      :store="store"
+      :preselect-index="collectPreselectIndex"
     />
 
     <!-- Live Notice Pill -->

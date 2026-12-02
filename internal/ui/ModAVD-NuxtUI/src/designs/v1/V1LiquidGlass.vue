@@ -27,11 +27,13 @@ const emit = defineEmits<{
   'open-create': []
   'open-settings': [inst: Instance]
   'open-manager-settings': []
+  'open-components-fetch': []
+  'open-collect': [preselect: number | null]
 }>()
 
 const {
-  state, stats, filteredInstances,
-  refreshCheck, togglePower, openRootFolder, collectDiagnostics, copyReportConfig, trimDisk, formatUptime,
+  state, stats, filteredInstances, flashNotice, setViewMode,
+  refreshCheck, togglePower, openRootFolder, openHomepage, openCollectFolder, copyReportConfig, trimDisk, formatUptime,
 } = props.store
 
 const statusFilterTabs: Array<{ v: StatusFilter; l: string }> = [
@@ -118,7 +120,7 @@ const sseMeta = computed<{ label: string; color: BadgeColor }>(() => {
 
 const dockItems = computed<DockItem[]>(() => [
   { id: 'instances', label: '实例工作台', icon: 'i-lucide-layout-grid', badge: stats.value.online || undefined, active: props.activeView === 'instances' },
-  { id: 'diagnostics', label: '问题反馈', icon: 'i-lucide-life-buoy', badge: stats.value.missingOptional || undefined, active: props.activeView === 'diagnostics' },
+  { id: 'diagnostics', label: '问题反馈', icon: 'i-lucide-life-buoy', badge: stats.value.blockingFailedCount || undefined, active: props.activeView === 'diagnostics' },
   { id: 'activity', label: '活动日志', icon: 'i-lucide-activity', badge: stats.value.runningJobs || undefined, active: props.activeView === 'activity' },
   { id: 'manager-settings', label: '设置', icon: 'i-lucide-settings', active: false },
   { id: 'create', label: '新建实例', icon: 'i-lucide-plus', active: false },
@@ -131,8 +133,10 @@ function onDockSelect(id: string): void {
 }
 
 function copyAdb(inst: Instance): void {
+  if (!inst.adb) return
   navigator.clipboard?.writeText(inst.adb).catch(() => {})
   copiedIndex.value = inst.index
+  flashNotice(`已复制 ${inst.adb}`)
   setTimeout(() => {
     if (copiedIndex.value === inst.index) copiedIndex.value = -1
   }, 1500)
@@ -149,6 +153,8 @@ function dockScale(idx: number): string {
 function statusMeta(status: InstanceStatus): { label: string; color: BadgeColor; dot: string } {
   if (status === 'online') return { label: '运行中', color: 'success', dot: 'bg-emerald-500' }
   if (status === 'starting') return { label: '开机中', color: 'warning', dot: 'bg-amber-500' }
+  if (status === 'creating') return { label: '新建中', color: 'warning', dot: 'bg-amber-500' }
+  if (status === 'create_failed') return { label: '新建失败', color: 'error', dot: 'bg-rose-500' }
   return { label: '已关机', color: 'neutral', dot: 'bg-stone-400' }
 }
 
@@ -164,9 +170,17 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
     [
       { label: '实例设置…', icon: 'i-lucide-settings', onSelect: () => emit('open-settings', inst) },
       { label: '回收磁盘空间', icon: 'i-lucide-hard-drive', onSelect: () => { void trimDisk(inst) } },
+      { label: '收集问题信息…', icon: 'i-lucide-bug', onSelect: () => emit('open-collect', inst.index) },
     ],
     [
-      { label: '强制关机（除非卡死，不建议用）', icon: 'i-lucide-zap', color: 'error', onSelect: () => { void togglePower(inst, true) } },
+      {
+        label: '强制关机',
+        description: '除非卡死，不建议用',
+        title: '不等安卓关机，直接结束模拟器；关机后写的数据可能丢，下次开机可能多做一遍磁盘检查',
+        icon: 'i-lucide-zap',
+        color: 'error',
+        onSelect: () => { void togglePower(inst, true) },
+      },
     ],
   ]
 }
@@ -177,20 +191,19 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
     class="relative min-h-screen pb-28 text-(--ui-text) transition-colors duration-300"
     :class="isDark ? 'liquid-canvas-dark' : 'liquid-canvas-light'"
   >
-    <!-- #366 #367 #369 #381 #382: Floating Liquid Glass Integrated Titlebar -->
+    <!-- #367 #369 #381 #382: Floating Liquid Glass Titlebar -->
     <header class="sticky top-0 z-20 px-6 pt-3.5">
       <div class="liquid-glass-pill mx-auto flex max-w-7xl items-center justify-between gap-3 rounded-3xl px-4 py-2.5">
         <div class="relative z-10 flex min-w-0 items-center gap-2.5">
-          <a
-            href="https://github.com/ModAVD/ModAVD"
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
             title="在浏览器里打开 GitHub 页 (https://github.com/ModAVD/ModAVD)"
             class="group flex shrink-0 cursor-pointer items-center gap-2 rounded-full px-1.5 py-0.5 transition-colors hover:bg-white/35 dark:hover:bg-white/10"
+            @click="openHomepage"
           >
             <img :src="brandIcon" alt="ModAVD" class="size-7 rounded-xl shadow-xs ring-1 ring-white/50 dark:ring-white/20" />
             <span class="text-sm font-bold tracking-tight text-(--ui-text-highlighted) group-hover:text-(--ui-primary)">ModAVD</span>
-          </a>
+          </button>
 
           <span
             v-if="state.version"
@@ -220,6 +233,13 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
           >
             <UIcon name="i-lucide-life-buoy" class="size-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>问题反馈</span>
+            <span
+              v-if="stats.blockingFailedCount > 0"
+              class="rounded-full bg-rose-500 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-white"
+              title="有必需环境检查项未通过"
+            >
+              {{ stats.blockingFailedCount }}
+            </span>
           </button>
 
           <button
@@ -266,7 +286,38 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
     </header>
 
     <main class="mx-auto max-w-7xl space-y-5 px-6 pt-5">
-      <!-- Top Liquid Glass Bento Telemetry Strip (100% live data / honest unavailable states) -->
+      <!-- #381: Blocking environment check banner on main page -->
+      <div
+        v-if="state.checkLoaded && stats.blockingFailedCount > 0 && activeView === 'instances'"
+        role="alert"
+        class="liquid-glass flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
+      >
+        <div class="relative z-10 flex items-center gap-2.5">
+          <UIcon name="i-lucide-shield-alert" class="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>
+            电脑检查有 <strong>{{ stats.blockingFailedCount }}</strong> 项必需条件未通过，暂无法正常开机。
+          </span>
+        </div>
+        <div class="relative z-10 flex items-center gap-2">
+          <UButton
+            v-if="stats.missingRequired > 0"
+            size="xs"
+            color="primary"
+            icon="i-lucide-download"
+            label="补全组件…"
+            @click="emit('open-components-fetch')"
+          />
+          <UButton
+            size="xs"
+            color="neutral"
+            variant="soft"
+            label="查看电脑检查"
+            @click="checksExpanded = true; emit('update:activeView', 'diagnostics')"
+          />
+        </div>
+      </div>
+
+      <!-- Top Liquid Glass Bento Telemetry Strip -->
       <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div class="liquid-glass rounded-2xl p-4">
           <div class="relative z-10 flex items-center justify-between">
@@ -344,19 +395,43 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
             />
           </div>
 
-          <div class="liquid-glass-pill inline-flex items-center gap-0.5 rounded-full p-1">
-            <button
-              v-for="tab in statusFilterTabs"
-              :key="tab.v"
-              type="button"
-              class="relative z-10 cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all"
-              :class="state.statusFilter === tab.v
-                ? 'liquid-coral-pill text-white'
-                : 'text-(--ui-text-toned) hover:text-(--ui-text-highlighted)'"
-              @click="state.statusFilter = tab.v"
-            >
-              {{ tab.l }}
-            </button>
+          <div class="flex items-center gap-2">
+            <div class="liquid-glass-pill inline-flex items-center gap-0.5 rounded-full p-1">
+              <button
+                v-for="tab in statusFilterTabs"
+                :key="tab.v"
+                type="button"
+                class="relative z-10 cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-all"
+                :class="state.statusFilter === tab.v
+                  ? 'liquid-coral-pill text-white'
+                  : 'text-(--ui-text-toned) hover:text-(--ui-text-highlighted)'"
+                @click="state.statusFilter = tab.v"
+              >
+                {{ tab.l }}
+              </button>
+            </div>
+
+            <!-- #376 #377: Card / List View Switcher -->
+            <div class="liquid-glass-pill inline-flex items-center gap-0.5 rounded-full p-1" role="radiogroup" aria-label="视图切换">
+              <button
+                type="button"
+                class="relative z-10 inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-all"
+                :class="state.viewMode === 'card' ? 'liquid-coral-pill text-white' : 'text-(--ui-text-toned) hover:text-(--ui-text-highlighted)'"
+                @click="setViewMode('card')"
+              >
+                <UIcon name="i-lucide-layout-grid" class="size-3.5" />
+                <span>卡片</span>
+              </button>
+              <button
+                type="button"
+                class="relative z-10 inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-all"
+                :class="state.viewMode === 'list' ? 'liquid-coral-pill text-white' : 'text-(--ui-text-toned) hover:text-(--ui-text-highlighted)'"
+                @click="setViewMode('list')"
+              >
+                <UIcon name="i-lucide-list" class="size-3.5" />
+                <span>列表</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -415,10 +490,99 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
           />
         </div>
 
+        <!-- LIQUID GLASS LIST VIEW (#376 #377 #315 #305) -->
+        <div
+          v-else-if="state.viewMode === 'list'"
+          class="liquid-glass divide-y divide-(--ui-border-muted) overflow-hidden rounded-3xl"
+        >
+          <div
+            v-for="inst in filteredInstances"
+            :key="inst.index"
+            class="relative z-10 flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-white/25 dark:hover:bg-white/5"
+          >
+            <div class="flex min-w-0 flex-1 items-center gap-3">
+              <div class="liquid-glass-chip flex size-9 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-bold text-(--ui-text-highlighted)">
+                {{ inst.index }}
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <h2
+                    class="truncate text-sm font-semibold text-(--ui-text-highlighted)"
+                    :title="`编号 ${inst.index} · ${inst.name}`"
+                  >
+                    {{ inst.title }}
+                  </h2>
+                  <span
+                    v-if="inst.playStore"
+                    title="已装 Google Play 商店"
+                    aria-label="已装 Google Play 商店"
+                    class="liquid-glass-chip inline-flex size-4.5 items-center justify-center rounded-md text-[11px] font-bold leading-none text-(--ui-primary) select-none"
+                  >
+                    G
+                  </span>
+                  <span v-if="inst.headless" class="liquid-glass-chip rounded-full px-2 py-0.5 text-[10px] text-(--ui-text-toned)">无头</span>
+                  <UBadge v-if="inst.diagMode" color="warning" variant="subtle" size="xs">诊断模式</UBadge>
+                  <UBadge :color="statusMeta(inst.status).color" variant="soft" size="xs">
+                    <span class="mr-1 inline-block size-1.5 rounded-full" :class="statusMeta(inst.status).dot" />
+                    {{ statusMeta(inst.status).label }}
+                  </UBadge>
+                  <UBadge
+                    v-if="inst.proxy.enabled"
+                    :color="inst.proxy.health === 'err' ? 'error' : 'success'"
+                    variant="subtle"
+                    size="xs"
+                    icon="i-lucide-globe"
+                  >
+                    {{ inst.proxy.health === 'err' ? '代理断开' : `代理 ${inst.proxy.apps.length} 应用` }}
+                  </UBadge>
+                </div>
+                <div class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-(--ui-text-muted)">
+                  <span>{{ inst.config.memoryMb / 1024 }} GB · {{ inst.config.cpu }} 核 · {{ inst.config.fps }} Hz · 占 {{ inst.disk.usedGb }} GB</span>
+                  <button
+                    v-if="inst.adbPort > 0"
+                    type="button"
+                    :title="String(inst.adbPort)"
+                    :aria-label="`复制 ADB 地址 ${inst.adb}`"
+                    class="liquid-glass-chip cursor-pointer rounded-full px-2 py-0.5 font-mono text-[10px] font-medium text-(--ui-text-toned) hover:text-(--ui-primary)"
+                    @click="copyAdb(inst)"
+                  >
+                    {{ copiedIndex === inst.index ? '已复制' : 'ADB' }}
+                  </button>
+                  <span v-if="inst.status === 'online'">已运行 {{ formatUptime(inst.uptimeMin) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex shrink-0 items-center gap-1.5">
+              <UButton
+                size="xs"
+                :color="inst.status === 'online' ? 'neutral' : 'primary'"
+                :variant="inst.status === 'online' ? 'soft' : 'solid'"
+                :icon="inst.status === 'online' ? 'i-lucide-square' : 'i-lucide-play'"
+                :label="inst.status === 'online' ? '关机' : '开机'"
+                :disabled="inst.status === 'starting' || inst.status === 'creating'"
+                @click="togglePower(inst)"
+              />
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-settings"
+                label="设置"
+                @click="emit('open-settings', inst)"
+              />
+              <UDropdownMenu :items="menuItems(inst)">
+                <UButton size="xs" color="neutral" variant="ghost" square icon="i-lucide-more-horizontal" />
+              </UDropdownMenu>
+            </div>
+          </div>
+        </div>
+
+        <!-- LIQUID GLASS CARD GRID -->
         <div v-else class="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
           <template v-for="inst in filteredInstances" :key="inst.index">
             <BorderBeam
-              v-if="inst.status === 'starting'"
+              v-if="inst.status === 'starting' || inst.status === 'creating'"
               color-from="#f59e0b"
               color-to="#e86452"
               rounded-class="rounded-3xl"
@@ -441,7 +605,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                       </div>
                       <UBadge color="warning" variant="soft" size="sm" class="shrink-0">
                         <span class="mr-1 inline-block size-1.5 rounded-full bg-amber-500" />
-                        开机中<template v-if="inst.bootProgress > 0"> {{ inst.bootProgress }}%</template>
+                        {{ inst.status === 'creating' ? '新建中' : '开机中' }}<template v-if="inst.bootProgress > 0"> {{ inst.bootProgress }}%</template>
                       </UBadge>
                     </div>
                     <p v-if="inst.bootStep" class="mt-2 text-xs text-(--ui-text-toned)">{{ inst.bootStep }}</p>
@@ -453,8 +617,9 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                     </span>
                     <div class="flex items-center gap-1.5">
                       <button
+                        v-if="inst.adbPort > 0"
                         type="button"
-                        :title="`${inst.adbPort}（点击复制 ${inst.adb}）`"
+                        :title="String(inst.adbPort)"
                         :aria-label="`复制 ADB 地址 ${inst.adb}`"
                         class="liquid-glass-chip cursor-pointer rounded-full px-2 py-0.5 font-mono text-[10px] font-medium text-(--ui-text-toned) hover:text-(--ui-primary)"
                         @click="copyAdb(inst)"
@@ -491,6 +656,15 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                         >
                           {{ inst.title }}
                         </h2>
+                        <!-- #315: Plain letter G badge for Play Store -->
+                        <span
+                          v-if="inst.playStore"
+                          title="已装 Google Play 商店"
+                          aria-label="已装 Google Play 商店"
+                          class="liquid-glass-chip inline-flex size-4.5 shrink-0 items-center justify-center rounded-md text-[11px] font-bold leading-none text-(--ui-primary) select-none"
+                        >
+                          G
+                        </span>
                         <span v-if="inst.headless" class="liquid-glass-chip rounded-full px-2 py-0.5 text-[10px] text-(--ui-text-toned)">无头</span>
                         <UBadge v-if="inst.diagMode" color="warning" variant="subtle" size="xs">诊断模式</UBadge>
                       </div>
@@ -500,14 +674,15 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                       </UBadge>
                     </div>
 
-                    <!-- #376: Config row + right-aligned clickable ADB pill -->
+                    <!-- #376: Config row + right-aligned clickable ADB pill (hover shows port) -->
                     <div class="flex items-center justify-between gap-2 text-xs text-(--ui-text-toned)">
                       <span class="truncate">
                         {{ inst.config.memoryMb / 1024 }} GB · {{ inst.config.cpu }} 核 · {{ inst.config.fps }} Hz · 占 {{ inst.disk.usedGb }} GB
                       </span>
                       <button
+                        v-if="inst.adbPort > 0"
                         type="button"
-                        :title="`${inst.adbPort}（点击复制 ${inst.adb}）`"
+                        :title="String(inst.adbPort)"
                         :aria-label="`复制 ADB 地址 ${inst.adb}`"
                         class="liquid-glass-chip shrink-0 cursor-pointer rounded-full px-2 py-0.5 font-mono text-[10px] font-medium text-(--ui-text-toned) transition-colors hover:text-(--ui-primary)"
                         @click="copyAdb(inst)"
@@ -516,11 +691,9 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                       </button>
                     </div>
 
-                    <div v-if="inst.playStore || inst.gles32 || inst.proxy.enabled" class="flex flex-wrap items-center gap-1.5">
-                      <UBadge v-if="inst.playStore" color="info" variant="subtle" size="xs" icon="i-lucide-store">Play</UBadge>
-                      <UBadge v-if="inst.gles32" color="secondary" variant="subtle" size="xs">GLES 3.2</UBadge>
+                    <!-- #305: Proxy badge only (Play is 'G' next to title; GLES 3.2 intentionally omitted) -->
+                    <div v-if="inst.proxy.enabled" class="flex flex-wrap items-center gap-1.5">
                       <UBadge
-                        v-if="inst.proxy.enabled"
                         :color="inst.proxy.health === 'err' ? 'error' : 'success'"
                         variant="subtle"
                         size="xs"
@@ -581,12 +754,12 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
         </div>
       </template>
 
-      <!-- VIEW 2: LIQUID GLASS FEEDBACK + COLLAPSIBLE CHECKS (#367 #368 #379 #381) -->
+      <!-- VIEW 2: LIQUID GLASS FEEDBACK + COLLAPSIBLE CHECKS (#316 #367 #368 #379 #381) -->
       <template v-else-if="activeView === 'diagnostics'">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 class="text-lg font-bold tracking-tight text-(--ui-text-highlighted)">问题反馈与电脑检查</h1>
-            <p class="text-xs text-(--ui-text-muted)">排障、收集问题包、电脑检查与组件状态统一收纳于此</p>
+            <p class="text-xs text-(--ui-text-muted)">排障、按需收集问题包、电脑检查与组件补全统一收纳于此</p>
           </div>
           <div class="flex items-center gap-2">
             <UButton color="neutral" variant="outline" size="sm" icon="i-lucide-refresh-cw" label="重新检查" @click="refreshCheck(true)" />
@@ -602,14 +775,23 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                   <div>
                     <h2 class="text-sm font-semibold text-(--ui-text-highlighted)">问题反馈与诊断信息</h2>
                     <p class="mt-1 text-xs text-(--ui-text-toned)">
-                      提交 Issue 时附上问题包与配置摘要；导出前会自动脱敏本机路径与账号凭据。
+                      提交 Issue 时附上问题包与配置摘要；问题包仅保存在本机并自动脱敏路径与凭据。
                     </p>
                   </div>
                   <UBadge color="info" variant="subtle" size="xs">已开启隐私脱敏</UBadge>
                 </div>
                 <div class="mt-4 flex flex-wrap gap-2">
-                  <UButton color="primary" size="sm" icon="i-lucide-wrench" label="收集问题信息（生成诊断包）" @click="collectDiagnostics" />
+                  <UButton color="primary" size="sm" icon="i-lucide-wrench" label="收集问题信息…" @click="emit('open-collect', null)" />
                   <UButton color="neutral" variant="soft" size="sm" icon="i-lucide-clipboard-copy" label="复制配置信息" @click="copyReportConfig" />
+                  <UButton
+                    v-if="state.lastCollect"
+                    color="neutral"
+                    variant="outline"
+                    size="sm"
+                    icon="i-lucide-folder-open"
+                    :label="`打开问题包${state.lastCollect.zipSize ? ` (${state.lastCollect.zipSize})` : ''}`"
+                    @click="openCollectFolder(state.lastCollect.jobId)"
+                  />
                 </div>
               </div>
             </div>
@@ -664,11 +846,14 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
           <div class="lg:col-span-5">
             <div class="liquid-glass rounded-3xl p-5">
               <div class="relative z-10">
-                <div class="flex items-center justify-between">
+                <div class="flex items-center justify-between gap-2">
                   <h2 class="text-sm font-semibold text-(--ui-text-highlighted)">组件与扩展服务</h2>
-                  <UButton color="neutral" variant="soft" size="xs" icon="i-lucide-refresh-cw" label="刷新状态" @click="refreshCheck(true)" />
+                  <div class="flex items-center gap-1.5">
+                    <UButton color="primary" variant="soft" size="xs" icon="i-lucide-download" label="补全组件…" @click="emit('open-components-fetch')" />
+                    <UButton color="neutral" variant="ghost" size="xs" square icon="i-lucide-refresh-cw" title="刷新组件状态" @click="refreshCheck(true)" />
+                  </div>
                 </div>
-                <p class="mt-1 text-[11px] text-(--ui-text-muted)">如需在线补全缺失组件，可使用 CLI（<code class="font-mono">modavd components fetch</code>）。</p>
+                <p class="mt-1 text-[11px] text-(--ui-text-muted)">组件下载源在「补全组件」对话框内选择并自动记住。</p>
                 <div v-if="!state.componentsLoaded" class="py-6 text-center text-xs text-(--ui-text-muted)">
                   正在检测已安装组件…
                 </div>
@@ -681,8 +866,8 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                       <p class="truncate text-xs font-medium text-(--ui-text-highlighted)">{{ comp.name }}</p>
                       <p class="truncate font-mono text-[11px] text-(--ui-text-muted)">{{ comp.version }} · {{ comp.detail }}</p>
                     </div>
-                    <UBadge :color="comp.installed ? 'success' : 'warning'" variant="soft" size="xs" class="shrink-0">
-                      {{ comp.installed ? '已就绪' : '未安装' }}
+                    <UBadge :color="comp.installed ? 'success' : (comp.optional ? 'neutral' : 'warning')" variant="soft" size="xs" class="shrink-0">
+                      {{ comp.installed ? '已就绪' : (comp.optional ? '未安装' : '缺少') }}
                     </UBadge>
                   </div>
                 </div>
@@ -697,7 +882,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 class="text-lg font-bold tracking-tight text-(--ui-text-highlighted)">活动任务与实时日志</h1>
-            <p class="text-xs text-(--ui-text-muted)">追踪开机初始化、新建实例、磁盘空间回收与问题包收集流水</p>
+            <p class="text-xs text-(--ui-text-muted)">追踪开机初始化、新建实例、组件补全、磁盘空间回收与问题包收集流水</p>
           </div>
           <UButton color="neutral" variant="soft" size="sm" icon="i-lucide-layout-grid" label="返回实例" @click="emit('update:activeView', 'instances')" />
         </div>
@@ -709,7 +894,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
               class="liquid-glass rounded-3xl px-6 py-12 text-center"
             >
               <p class="relative z-10 text-sm font-semibold text-(--ui-text-highlighted)">暂无后台任务记录</p>
-              <p class="relative z-10 mt-1 text-xs text-(--ui-text-muted)">发起开机、新建实例、磁盘回收或诊断包收集后，任务进度会实时显示在这里。</p>
+              <p class="relative z-10 mt-1 text-xs text-(--ui-text-muted)">发起开机、新建实例、补全组件、磁盘回收或诊断包收集后，任务进度会实时显示在这里。</p>
             </div>
 
             <template v-for="job in state.jobs" :key="job.id">

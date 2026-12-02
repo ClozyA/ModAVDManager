@@ -22,41 +22,75 @@ const tabItems = [
   { label: '生态与存储', value: 'advanced', icon: 'i-lucide-hard-drive' },
 ]
 
-const memoryOptions = [
-  { label: '3 GB', value: 3072 },
-  { label: '4 GB', value: 4096 },
-  { label: '5 GB', value: 5120 },
-  { label: '6 GB', value: 6144 },
-  { label: '8 GB', value: 8192 },
-]
+// #375: Preserve non-preset CLI values in dropdowns so existing custom config is never lost
+function withCurrent<T extends number>(base: Array<{ label: string; value: T }>, cur: T, fmt: (v: T) => string) {
+  if (base.some((o) => o.value === cur)) return base
+  return [{ label: `${fmt(cur)}（当前值）`, value: cur }, ...base]
+}
 
-const cpuOptions = [
-  { label: '2 核', value: 2 },
-  { label: '4 核', value: 4 },
-  { label: '6 核', value: 6 },
-]
+const memoryOptions = computed(() =>
+  withCurrent(
+    [
+      { label: '3 GB', value: 3072 },
+      { label: '4 GB', value: 4096 },
+      { label: '5 GB', value: 5120 },
+      { label: '6 GB', value: 6144 },
+      { label: '8 GB', value: 8192 },
+    ],
+    props.instance.config.memoryMb,
+    (v) => `${+(v / 1024).toFixed(1)} GB`,
+  ),
+)
 
-const fpsOptions = [
-  { label: '30 Hz', value: 30 },
-  { label: '60 Hz', value: 60 },
-]
+const cpuOptions = computed(() =>
+  withCurrent(
+    [
+      { label: '2 核', value: 2 },
+      { label: '4 核', value: 4 },
+      { label: '6 核', value: 6 },
+    ],
+    props.instance.config.cpu,
+    (v) => `${v} 核`,
+  ),
+)
 
-const resOptions = [
-  { label: '720p (1280×720)', value: 720 },
-  { label: '1080p (1920×1080)', value: 1080 },
-]
+const fpsOptions = computed(() =>
+  withCurrent(
+    [
+      { label: '30 Hz', value: 30 },
+      { label: '60 Hz', value: 60 },
+    ],
+    props.instance.config.fps,
+    (v) => `${v} Hz`,
+  ),
+)
+
+const resOptions = computed(() =>
+  withCurrent(
+    [
+      { label: '720p (1280×720)', value: 720 },
+      { label: '1080p (1920×1080)', value: 1080 },
+    ],
+    props.instance.config.resolution,
+    (v) => `${v}p`,
+  ),
+)
 
 const dpiOptions = computed(() => {
   const autoVal = props.instance.config.resolution === 1080 ? 280 : 240
-  return [
-    { label: `DPI 自动（${autoVal}）`, value: 0 },
-    { label: '160 DPI', value: 160 },
-    { label: '240 DPI', value: 240 },
-    { label: '280 DPI', value: 280 },
-    { label: '320 DPI', value: 320 },
-    { label: '400 DPI', value: 400 },
-    { label: '480 DPI', value: 480 },
-  ]
+  return withCurrent(
+    [
+      { label: `DPI 自动（${autoVal}）`, value: 0 },
+      { label: '160 DPI', value: 160 },
+      { label: '240 DPI', value: 240 },
+      { label: '280 DPI', value: 280 },
+      { label: '320 DPI', value: 320 },
+      { label: '400 DPI', value: 400 },
+      { label: '480 DPI', value: 480 },
+    ],
+    props.instance.config.dpiSetting,
+    (v) => `${v} DPI`,
+  )
 })
 
 const orientationOptions: Array<{ label: string; value: Orientation }> = [
@@ -64,6 +98,7 @@ const orientationOptions: Array<{ label: string; value: Orientation }> = [
   { label: '竖屏', value: 'portrait' },
 ]
 
+// #373 + #398: Dropdown for 3-option sound (prevents English wrapping, matches #374/#375)
 const soundOptions: Array<{ value: SoundMode; label: string }> = [
   { value: 'off', label: '不开启' },
   { value: 'window', label: '只在带窗口时开启' },
@@ -81,7 +116,7 @@ const diskPercent = computed(() => {
   <UModal
     :open="open"
     :title="`实例设置 · ${instance.title} · ${instance.name}`"
-    :description="`ADB ${instance.adb} · 硬件与显示参数修改将在下次开机生效`"
+    :description="`ADB ${instance.adb || '未分配'} · 硬件与显示参数修改将在下次开机生效`"
     :ui="{
       overlay: 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs',
       content: 'z-50 sm:max-w-2xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
@@ -121,27 +156,18 @@ const diskPercent = computed(() => {
 
           <!-- Balanced Bottom Two-Column Cards -->
           <div class="grid gap-4 sm:grid-cols-2">
-            <!-- #373: Sound 3-way options -->
+            <!-- #373 + #398: Sound 3-way dropdown -->
             <div class="flex flex-col justify-between rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
-              <div>
-                <div class="mb-2.5 flex items-center justify-between">
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between">
                   <span class="text-xs font-semibold text-(--ui-text-highlighted)">声音输出</span>
-                  <UBadge color="neutral" variant="soft" size="xs">三档可选</UBadge>
+                  <UBadge color="neutral" variant="soft" size="xs">下次开机生效</UBadge>
                 </div>
-                <div class="grid grid-cols-1 gap-1.5">
-                  <UButton
-                    v-for="opt in soundOptions"
-                    :key="opt.value"
-                    size="xs"
-                    :color="instance.config.sound === opt.value ? 'primary' : 'neutral'"
-                    :variant="instance.config.sound === opt.value ? 'solid' : 'outline'"
-                    :label="opt.label"
-                    block
-                    @click="instance.config.sound = opt.value"
-                  />
-                </div>
+                <USelect v-model="instance.config.sound" :items="soundOptions" size="sm" class="w-full" />
               </div>
-              <p class="mt-2.5 text-[11px] text-(--ui-text-muted)">无头脚本开机不开声卡可明显降低 CPU 占用。</p>
+              <p class="mt-2.5 text-[11px] text-(--ui-text-muted)">
+                无头脚本不开声卡更省 CPU（若后端尚未合入三档声音接口，非「不开启」将按开启保存）。
+              </p>
             </div>
 
             <!-- Right Box: Runtime & Graphics Toggles -->
@@ -161,9 +187,9 @@ const diskPercent = computed(() => {
                 <div class="flex items-center justify-between gap-3 py-2.5 last:pb-0">
                   <div class="min-w-0">
                     <p class="text-xs font-medium text-(--ui-text-highlighted)">报告 GLES 3.2</p>
-                    <p class="text-[11px] text-(--ui-text-muted)">当前状态由后端同步（需关机后独立切换）</p>
+                    <p class="text-[11px] text-(--ui-text-muted)">实验功能，当前状态由后端同步</p>
                   </div>
-                  <UBadge :color="instance.gles32 ? 'primary' : 'neutral'" variant="soft" size="xs">
+                  <UBadge :color="instance.gles32 ? 'primary' : 'neutral'" variant="soft" size="xs" class="shrink-0 whitespace-nowrap">
                     {{ instance.gles32 ? '已开启' : '未开启' }}
                   </UBadge>
                 </div>

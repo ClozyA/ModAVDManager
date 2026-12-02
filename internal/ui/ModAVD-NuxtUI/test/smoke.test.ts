@@ -6,7 +6,7 @@ import { preview } from 'vite'
 const contentSecurityPolicy =
   "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
-test('renders V1 normal and V1 liquid glass in light/dark mode offline with zero CSP violations', async (t) => {
+test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and zero CSP violations', async (t) => {
   const server = await preview({
     configFile: 'vite.config.ts',
     preview: { host: '127.0.0.1', port: 0, headers: { 'Content-Security-Policy': contentSecurityPolicy } },
@@ -38,7 +38,7 @@ test('renders V1 normal and V1 liquid glass in light/dark mode offline with zero
 
   for (const design of ['v1', 'v1-glass'] as const) {
     for (const theme of ['light', 'dark'] as const) {
-      const response = await page.goto(`${baseUrl}?design=${design}&theme=${theme}`)
+      const response = await page.goto(`${baseUrl}?design=${design}&theme=${theme}&mock=1`)
       assert.ok(response)
       assert.equal(response.status(), 200)
       assert.equal(response.headers()['content-security-policy'], contentSecurityPolicy)
@@ -47,13 +47,40 @@ test('renders V1 normal and V1 liquid glass in light/dark mode offline with zero
     }
   }
 
-  // Verify create-instance modal flow on V1
-  await page.goto(`${baseUrl}?design=v1&theme=light`)
+  // Verify #315 (G badge), #305 (no GLES 3.2 on card), #376 (ADB copy notice), Card/List switch
+  await page.goto(`${baseUrl}?design=v1&theme=light&mock=1`)
+  assert.ok(await page.locator('[aria-label="已装 Google Play 商店"]').first().isVisible())
+  assert.equal(await page.getByText('GLES 3.2').count(), 0)
+  await page.locator('[aria-label="复制 ADB 地址 127.0.0.1:20001"]').click()
+  await page.getByText('已复制 127.0.0.1:20001').waitFor()
+  await page.getByRole('button', { name: '列表' }).click()
+  await page.getByRole('button', { name: '卡片' }).click()
+
+  // Verify create-instance modal (including manual disk GB input)
   await page.getByRole('button', { name: '新建实例' }).first().click()
   const dialog = page.getByRole('dialog', { name: '新建模拟器实例' })
   await dialog.waitFor()
+  await dialog.getByRole('button', { name: '固定容量' }).click()
+  await dialog.getByText('容量上限 (GB)').waitFor()
   await dialog.getByRole('button', { name: '立即创建实例' }).click()
   await dialog.waitFor({ state: 'hidden' })
+
+  // Verify #381 deep links (?open=check -> diagnostics + #379 fetch modal + #316 collect modal, ?open=update -> settings)
+  await page.goto(`${baseUrl}?design=v1-glass&theme=light&mock=1&open=check`)
+  await page.getByText('问题反馈与电脑检查').waitFor()
+  await page.getByRole('button', { name: '补全组件…' }).click()
+  const fetchDlg = page.getByRole('dialog', { name: '补全组件' })
+  await fetchDlg.waitFor()
+  await page.keyboard.press('Escape')
+  await fetchDlg.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '收集问题信息…' }).click()
+  const collectDlg = page.getByRole('dialog', { name: '收集问题信息' })
+  await collectDlg.waitFor()
+  await page.keyboard.press('Escape')
+  await collectDlg.waitFor({ state: 'hidden' })
+
+  await page.goto(`${baseUrl}?design=v1&theme=dark&mock=1&open=update`)
+  await page.getByRole('dialog', { name: '设置' }).waitFor()
 
   assert.deepEqual(await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations), [])
   assert.deepEqual(externalRequests, [])

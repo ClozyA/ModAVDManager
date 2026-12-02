@@ -28,12 +28,34 @@ const paletteMap: Record<Exclude<SceneKey, ''>, ScenePalette> = {
 }
 
 const shotFailed = ref(false)
-watch(() => props.instance.shotUrl, () => {
+// #365: Determine portrait frame by actual screenshot naturalHeight > naturalWidth, not config alone
+const imgNaturalPortrait = ref<boolean | null>(null)
+const imgNaturalSize = ref<{ w: number; h: number } | null>(null)
+
+watch(() => props.instance.shotUrl, (next) => {
   shotFailed.value = false
+  if (!next) {
+    imgNaturalPortrait.value = null
+    imgNaturalSize.value = null
+  }
 })
 
+function onImgLoad(ev: Event): void {
+  const el = ev.target as HTMLImageElement | null
+  if (!el || !el.naturalWidth || !el.naturalHeight) return
+  imgNaturalPortrait.value = el.naturalHeight > el.naturalWidth
+  imgNaturalSize.value = { w: el.naturalWidth, h: el.naturalHeight }
+}
+
 const scene = computed<ScenePalette | null>(() => (props.instance.scene ? paletteMap[props.instance.scene] ?? null : null))
-const isPortrait = computed(() => props.instance.config.orientation === 'portrait')
+const isPortraitConfig = computed(() => props.instance.config.orientation === 'portrait')
+const isPortraitFrame = computed(() => imgNaturalPortrait.value ?? isPortraitConfig.value)
+const refreshLabel = computed(() => {
+  if (props.instance.shotSource === 'shm' || (!props.instance.shotSource && props.instance.shmReady)) {
+    return 'SHM · 1s 刷新'
+  }
+  return 'ADB · 5s 刷新'
+})
 </script>
 
 <template>
@@ -48,13 +70,14 @@ const isPortrait = computed(() => props.instance.config.orientation === 'portrai
           :src="instance.shotUrl"
           :alt="instance.title"
           class="h-full w-full"
-          :class="isPortrait ? 'object-contain' : 'object-cover'"
+          :class="isPortraitFrame ? 'object-contain' : 'object-cover'"
+          @load="onImgLoad"
           @error="shotFailed = true"
         />
       </div>
 
       <!-- Mock-only stylized preview when running under ?mock=1 -->
-      <div v-else-if="scene && isPortrait" class="flex h-full w-full items-center justify-center bg-black">
+      <div v-else-if="scene && isPortraitConfig" class="flex h-full w-full items-center justify-center bg-black">
         <div class="relative h-full aspect-[9/16] overflow-hidden shadow-lg ring-1 ring-white/15">
           <svg class="h-full w-full" viewBox="0 0 180 320" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
             <defs>
@@ -142,21 +165,23 @@ const isPortrait = computed(() => props.instance.config.orientation === 'portrai
           LIVE · {{ instance.config.fps }} Hz
         </span>
         <span v-if="!compact" class="rounded bg-black/45 px-1.5 py-0.5 font-mono text-[10px] text-white/85 backdrop-blur-xs">
-          <template v-if="scene">{{ isPortrait ? '竖屏 · ' : '' }}{{ scene.hud }}</template>
-          <template v-else>{{ isPortrait ? '竖屏' : '横屏' }}</template>
+          <template v-if="scene">{{ isPortraitFrame ? '竖屏 · ' : '' }}{{ scene.hud }}</template>
+          <template v-else>{{ isPortraitFrame ? '竖屏' : '横屏' }}</template>
         </span>
       </div>
       <div
         v-if="!compact"
         class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/70 to-transparent px-2.5 py-1.5 text-[10px] text-white/75"
       >
-        <span class="font-mono">{{ instance.config.width }}×{{ instance.config.height }}</span>
-        <span class="font-mono">{{ instance.shmReady ? 'SHM 实时刷新' : 'ADB 实时刷新' }}</span>
+        <span class="font-mono">
+          {{ imgNaturalSize ? `${imgNaturalSize.w}×${imgNaturalSize.h}` : `${instance.config.width}×${instance.config.height}` }}
+        </span>
+        <span class="font-mono">{{ refreshLabel }}</span>
       </div>
     </template>
 
-    <!-- Starting: Real percentage progress screen (#383) -->
-    <template v-else-if="instance.status === 'starting'">
+    <!-- Starting / Creating: Real backend progress (#383) -->
+    <template v-else-if="instance.status === 'starting' || instance.status === 'creating'">
       <div class="relative flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-amber-950/90 via-stone-900 to-zinc-950 px-4 text-center text-white">
         <DotPattern :size="16" :radius="1" />
         <div class="relative z-10 flex flex-col items-center gap-2">
@@ -164,7 +189,7 @@ const isPortrait = computed(() => props.instance.config.orientation === 'portrai
             <UIcon name="i-lucide-rocket" class="size-5" />
           </div>
           <p class="text-xs font-semibold tracking-wide text-amber-200">
-            正在开机<template v-if="instance.bootProgress > 0"> · {{ instance.bootProgress }}%</template>
+            {{ instance.status === 'creating' ? '正在新建实例' : '正在开机' }}<template v-if="instance.bootProgress > 0"> · {{ instance.bootProgress }}%</template>
           </p>
           <div class="h-1.5 w-36 overflow-hidden rounded-full bg-white/15">
             <div
@@ -184,7 +209,7 @@ const isPortrait = computed(() => props.instance.config.orientation === 'portrai
       <div class="relative flex h-full w-full flex-col items-center justify-center bg-(--ui-bg-muted) text-(--ui-text-muted)">
         <DotPattern :size="18" :radius="1.15" />
         <div
-          v-if="isPortrait"
+          v-if="isPortraitConfig"
           class="relative z-10 flex h-28 w-16 flex-col items-center justify-center gap-1 rounded-xl border-2 border-(--ui-border-accented) bg-(--ui-bg-elevated)/90 shadow-xs"
         >
           <span class="font-mono text-sm font-bold text-(--ui-text-highlighted)">{{ instance.index }}</span>
