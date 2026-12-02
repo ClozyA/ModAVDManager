@@ -54,7 +54,12 @@ jobs:
       - name: go vet
         run: go vet ./...
       - name: go test
-        run: go test ./...
+        shell: pwsh
+        run: |
+          $gitRoot = Split-Path -Parent (Split-Path -Parent (Get-Command git).Source)
+          $env:Path = "$(Join-Path $gitRoot 'usr\bin');$env:Path"
+          $env:MODAVD_REQUIRE_INSTALLERX_SH = '1'
+          go test ./...
       - name: cross-platform vet
         shell: pwsh
         run: |
