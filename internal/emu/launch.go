@@ -18,6 +18,7 @@ import (
 	"modavd/internal/errs"
 	"modavd/internal/host"
 	"modavd/internal/root"
+	"modavd/internal/theme"
 )
 
 // adbServerStartTimeout is how long a launch waits for the private server (AUTO-MAS ensure_adb_server default).
@@ -28,9 +29,10 @@ const adbServerStartTimeout = 20 * time.Second
 //   - cold boot (-no-snapshot), like MAS does with LDPlayer / MuMu every round;
 //   - the boot animation is turned off only when headless: a window has something to show meanwhile;
 //   - -audio none and -feature -VirtioSndCard: no host sound and no guest sound card (the image's virtio-snd ignores
-//     hw.audio*); qemu CPU on the 1999 main screen 147% -> 104%. Both are left out only for an instance whose sound
-//     switch is on (o.sound, avd.SoundMeta; ModAVD/ModAVD#226), headless or not; the emulator shows its volume button
-//     exactly when it was not started with -audio none;
+//     hw.audio*); qemu CPU on the 1999 main screen 147% -> 104%. Both are left out only for a boot that gets sound
+//     (o.sound): the instance's sound mode (avd.SoundModeMeta; ModAVD/ModAVD#226, #373) is "always", or "window"
+//     and this boot has the window; the emulator shows its volume button exactly when it was not started with
+//     -audio none;
 //   - -save-path: the folder the emulator's screenshot button saves to (o.savePath, screenshotSavePath;
 //     ModAVD/ModAVD#231); left out when empty, and the emulator keeps its own default;
 //   - -memory: the instance's own setting (avd.MemoryFor), hw.ramSize is left alone;
@@ -102,7 +104,7 @@ func buildLaunchArgs(avdName string, console, memoryMB int, o launchOptions, qem
 // screenshot folder.
 type launchOptions struct {
 	headless bool   // no window, no boot animation
-	sound    bool   // the instance's sound switch (avd.SoundMeta): host sound and a guest sound card
+	sound    bool   // this boot gets host sound and a guest sound card (avd.SoundMode.Card)
 	savePath string // -save-path; "" leaves it out
 }
 
@@ -120,6 +122,7 @@ var tscNoWatchdogArgs = []string{"-append", "tsc=nowatchdog"}
 // launchPlan is what prepareLaunch settled before emulator.exe is started.
 type launchPlan struct {
 	args     []string
+	env      []string // added to emulatorEnv: KeepGuestTimeZoneEnv (regionalLaunch)
 	logPath  string
 	memoryMB int
 }
@@ -207,10 +210,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 	}
 
 	headless := !window
-	sound := avd.SoundMeta(m.Root.InstanceMeta(i))
+	// ModAVD/ModAVD#373: the sound mode and the way this boot runs decide whether it gets a sound card; config.ini's
+	// hw.audio* say the same. A failed write only leaves those keys behind (the arguments are the real switch).
+	soundMode := avd.SoundModeMeta(m.Root.InstanceMeta(i))
+	sound := soundMode.Card(headless)
+	if _, err := avd.ApplySound(m.Root, i, sound); err != nil {
+		m.Log.Warnf("实例 %d 的声音设置没能写进 config.ini，这次照样按开机参数开机: %v", i, err)
+	}
 	args := buildLaunchArgs(inst.Name, port, memoryMB,
 		launchOptions{headless: headless, sound: sound, savePath: m.screenshotSavePath()}, m.syncIOQemuArgs(inst)...)
-	regionalArgs, err := m.regionalLaunch(i)
+	regionalArgs, regionalEnv, err := m.regionalLaunch(i)
 	if err != nil {
 		return nil, err
 	}
@@ -241,10 +250,16 @@ func (m *Manager) launchPlanFor(ctx context.Context, inst *avd.Instance, memoryM
 	card := "不带声卡"
 	if sound {
 		card = "带声卡"
+	} else if soundMode == avd.SoundWindow {
+		card = "不带声卡（声音只在带窗口时开启）"
 	}
-	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s）: emulator %s",
-		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, strings.Join(args, " "))
-	return &launchPlan{args: args, logPath: logPath, memoryMB: memoryMB}, nil
+	extra := ""
+	if len(regionalEnv) > 0 {
+		extra = "，" + strings.Join(regionalEnv, "，")
+	}
+	m.Log.Infof("启动 ModAVD 实例 %d（%s，%dp %d Hz，%d MB / %s 核，%s%s，ANDROID_EMU_VK_HIDE_REBAR=%s%s）: emulator %s",
+		i, mode, inst.Resolution(), inst.FPS(), memoryMB, cpu, balloon, card, hideRebar, extra, strings.Join(args, " "))
+	return &launchPlan{args: args, env: regionalEnv, logPath: logPath, memoryMB: memoryMB}, nil
 }
 
 // otherRootInstance is the process listening on one of instance i's ports in plan (console, adb, gRPC) when it is the
@@ -343,7 +358,7 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 	}
 	p, err := host.StartOrphan(exe, plan.args, host.StartOptions{
 		Dir:        filepath.Dir(exe),
-		Env:        m.emulatorEnv(cache),
+		Env:        m.emulatorEnv(i, cache, plan.env...),
 		OutputPath: plan.logPath,
 	})
 	if err != nil {
@@ -363,8 +378,106 @@ func (m *Manager) startEmulator(i int, plan *launchPlan) (host.Process, error) {
 // Darwin keeps unified memory host-visible and does not inject the NVIDIA cache
 // settings. The backend keeps the last environment entry for each name, using
 // the platform's case rules, so these override inherited values.
-func (m *Manager) emulatorEnv(shaderCache string) []string {
-	return append(m.ADB.Env(), emulatorGPUEnv(shaderCache)...)
+//
+// extra is the launch's own (launchPlan.env, regionalLaunch). KeepGuestTimeZoneEnv is never inherited: only
+// regionalLaunch decides it, so a boot that has to set the time zone does not get it from modavd's own environment.
+func (m *Manager) emulatorEnv(i int, shaderCache string, extra ...string) []string {
+	env := slices.DeleteFunc(m.ADB.Env(), func(kv string) bool {
+		key, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(key, KeepGuestTimeZoneEnv)
+	})
+	env = append(env, emulatorGPUEnv(shaderCache)...)
+	// Both the GUI and CLI handle the callback, even when --root points at
+	// another installation which has an older CLI or no CLI of its own.
+	exe, _ := os.Executable()
+	// The title bar's theme is the manager's saved one, the same whoever starts the instance (the manager, the CLI,
+	// AUTO-MAS through the CLI); it is read when the emulator starts (ModAVD/ModAVD#386).
+	env = append(env, "MODAVD_CLI="+exe,
+		root.EnvRoot+"="+m.Root.Dir, "MODAVD_INSTANCE_INDEX="+strconv.Itoa(i), theme.Env())
+	return append(env, extra...)
+}
+
+const SaveUserOrientationArg = "__save-user-orientation"
+
+// RunSaveUserOrientation handles the emulator's notification after a successful
+// title-bar rotation. The same executable which launched it owns the protocol.
+func RunSaveUserOrientation(args []string, stderr io.Writer) int {
+	if len(args) != 3 || !filepath.IsAbs(args[0]) {
+		return 2
+	}
+	i, err := strconv.Atoi(args[1])
+	if err != nil || !root.ValidIndex(i) {
+		return 2
+	}
+	r, err := root.New(args[0])
+	if err == nil {
+		m := New(r, nil)
+		qemu, _ := host.FindProcess(uint32(os.Getppid()))
+		err = m.saveUserOrientation(i, qemu, args[2])
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return errs.ExitCode(err)
+	}
+	return 0
+}
+
+// Keep the user's confirmed quarter-turn when boot setup and a click overlap.
+// Both writers hold the instance config lock only for the orientation update.
+func (m *Manager) saveUserOrientation(i int, qemu host.Process, orientation string) error {
+	angle := os.Getenv("MODAVD_USER_ROTATION")
+	if angle != "" && (len(angle) != 1 || angle[0] < '0' || angle[0] > '3') {
+		return errs.New(errs.InvalidArgument, "标题栏旋转角度无效")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	lock, err := m.Root.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	marker, pending := m.readSetupMarker(i)
+	_, recorded := m.readBootRecord(i)
+	if angle == "" && !pending && !recorded && !isQemuName(qemu.Name) {
+		// Older callers only asked to persist the setting.
+		return avd.SaveUserOrientationLocked(m.Root, i, orientation)
+	}
+	current, running, err := startFindQemu(m, i)
+	if err != nil {
+		return err
+	}
+	if !running || qemu.Created == 0 || qemu.PID != current.PID || qemu.Created != current.Created {
+		return errs.New(errs.NotReady, "发出旋转请求的模拟器已退出")
+	}
+	inst, err := avd.Get(m.Root, i)
+	if err != nil {
+		return err
+	}
+	rot := bootUserRotation(inst, orientation)
+	if angle != "" {
+		actual := int(angle[0] - '0')
+		if rot%2 != actual%2 {
+			return errs.New(errs.InvalidArgument, "标题栏旋转角度无效")
+		}
+		rot = actual
+	}
+	if err := avd.SaveUserOrientationLocked(m.Root, i, orientation); err != nil {
+		return err
+	}
+	pending = pending && marker.matches(qemu)
+	if angle == "" && !pending {
+		return nil
+	}
+	if pending {
+		marker.Orientation, marker.ClickedRotation = orientation, &rot
+		if err := m.writeSetupMarkerLocked(i, marker); err != nil {
+			return err
+		}
+	}
+	// A click may have reached Android before boot setup, but its callback
+	// acquired the config lock afterwards. Restore the exact turn in that case.
+	_, err = m.applyUserRotation(ctx, i, orientation, rot, 3*time.Second)
+	return err
 }
 
 // logTail is the last n non-empty lines of the emulator log joined by " | " (AUTO-MAS _log_tail), for the error when

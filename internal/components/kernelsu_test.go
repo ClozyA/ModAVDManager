@@ -193,9 +193,9 @@ func TestKernelSULKMAdvice(t *testing.T) {
 		fromPage  bool
 		want, not []string
 	}{
-		{"command line", unpublished, false, []string{"--lkm-sha256"}, []string{"下载 KernelSU 组件"}},
-		{"page, not published", unpublished, true, []string{"尚未发布", "modavd components import-ksu", "--lkm-sha256"}, []string{"下载 KernelSU 组件"}},
-		{"page, published", published, true, []string{"下载 KernelSU 组件", "modavd components import-ksu"}, []string{"尚未发布"}},
+		{"command line", unpublished, false, []string{"--lkm-sha256"}, []string{"点「下载…」"}},
+		{"page, not published", unpublished, true, []string{"尚未发布", "modavd components import-ksu", "--lkm-sha256"}, []string{"点「下载…」"}},
+		{"page, published", published, true, []string{"点「下载…」", "modavd components import-ksu"}, []string{"尚未发布"}},
 	} {
 		_, err := classifyKernelSUImport([]ImportFile{{Path: ko}}, c.profile, c.profile.KernelRelease, "", c.fromPage)
 		if errs.CodeOf(err) != errs.ComponentsRejected {
@@ -223,7 +223,7 @@ func TestOfficialKernelSUProfilePinned(t *testing.T) {
 		t.Fatalf("the built-in KernelSU profile is not downloadable: %+v", profile.Files)
 	}
 	lkm := profile.Files[0]
-	if !lkm.IsLKM || lkm.Size != 259976 || lkm.SHA256 != "309e048bc2aebcfa493c2b43274f4298c9105438c3be48d23be50b93aa4557c6" ||
+	if !lkm.IsLKM || lkm.Size != kernelsu.OfficialLKMSize || lkm.SHA256 != kernelsu.OfficialLKMSHA256 ||
 		lkm.DownloadURL != kernelsu.OfficialLKMDownloadURL {
 		t.Fatalf("official LKM pin: %+v", lkm)
 	}
@@ -245,7 +245,7 @@ func TestOfficialKernelSURefusesOtherLKM(t *testing.T) {
 		want     []string
 	}{
 		{"command line", false, []string{"--lkm-sha256"}},
-		{"page", true, []string{"下载 KernelSU 组件", "modavd components import-ksu", "--lkm-sha256"}},
+		{"page", true, []string{"点「下载…」", "modavd components import-ksu", "--lkm-sha256"}},
 	} {
 		_, err := classifyKernelSUImport([]ImportFile{{Path: ko}}, profile, profile.KernelRelease, "", c.fromPage)
 		if errs.CodeOf(err) != errs.ComponentsRejected {

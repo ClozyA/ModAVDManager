@@ -368,19 +368,29 @@ func (m *Manager) guestLockPath(i int) string {
 	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".guest.lock")
 }
 
+func (m *Manager) stoppedQemuPath(i int) string {
+	return filepath.Join(m.Root.AvdHome(), "."+root.AvdName(i)+".last-stop")
+}
+
 // removeLockFiles deletes the lock files, the setup marker, create's progress / cancellation files, the clock source
 // record and the boot record (after Delete); best effort.
 func (m *Manager) removeLockFiles(i int) {
-	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay"} {
+	for _, kind := range []string{"start", "boot", "stop", "watch", "logcat", "bridge", "create", "proxy", "disk", "overlay", "overlaymark", "crash-copy"} {
 		os.Remove(m.lockPath(i, kind))
 	}
+	os.Remove(m.stoppedQemuPath(i))
 	os.Remove(m.setupMarkerPath(i))
 	os.Remove(m.readyPath(i))
 	os.Remove(m.overlayMarkPath(i))
 	os.Remove(m.createProgressPath(i))
+	os.Remove(m.bootProgressPath(i))
+	os.Remove(m.bootHistoryPath(i))
+	os.Remove(m.lockPath(i, bridgeTaskLock))
+	os.Remove(m.lockPath(i, bridgeBootLock))
 	os.Remove(m.createCancelPath(i))
 	os.Remove(m.guestLockPath(i))
 	os.Remove(m.localeBootPath(i))
+	os.Remove(m.zoneBootPath(i))
 	os.Remove(m.clocksourcePath(i))
 	m.removeBootRecord(i)
 }
@@ -398,6 +408,7 @@ func (m *Manager) rootInfo() RootInfo {
 	info := RootInfo{
 		RegionalSupported:   root.CurrentPlatform().Windows(),
 		GameImportSupported: root.CurrentPlatform().Windows(),
+		HomepageSupported:   root.CurrentPlatform().Windows(),
 		Root:                m.Root.Dir,
 		SDK:                 m.Root.RuntimeSDK(),
 		LocalSDK:            m.Root.LocalSDKRoot() != "",

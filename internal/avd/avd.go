@@ -67,9 +67,10 @@ const (
 	DataDiskModeKey = "dataDiskMode"
 	DataDiskAuto    = "auto"
 	DataDiskManual  = "manual"
-	// SoundKey is instances.<i>.sound in mas-avd.json: true gives the instance a sound card from its next boot
-	// (ModAVD/ModAVD#226); anything else (absent: every instance before it) keeps it without one, the default. The
-	// boot reads only this key; config.ini's hw.audioInput / hw.audioOutput are written along with it (SoundConfig).
+	// SoundKey is instances.<i>.sound in mas-avd.json: the instance's sound mode (SoundMode, ModAVD/ModAVD#373),
+	// "always", "window" or "off". Before #373 it was a boolean (ModAVD/ModAVD#226): true reads as "always", false
+	// as "off"; absent (every instance before #226) is "off", the default. The boot reads only this key (SoundModeMeta)
+	// and writes config.ini's hw.audioInput / hw.audioOutput to match what that boot gets (ApplySound).
 	SoundKey = "sound"
 	// New instances default to 1080p. Existing instances are identified by their dimensions.
 	DefaultResolution = 1080
@@ -81,7 +82,7 @@ const (
 
 // ConfigTemplate is config.ini of a new instance before the per-instance keys (AUTO-MAS _CONFIG_TEMPLATE, same
 // order). Taken from the tuned mas_p0: landscape, host GPU, no device frame, sound keys hw.audioInput / hw.audioOutput
-// set to no (the real switch is -feature -VirtioSndCard; the instance's sound switch, SoundKey, writes them yes),
+// set to no (the real switch is -feature -VirtioSndCard; a boot with sound, SoundKey, writes them yes),
 // hw.mainKeys=yes (no on-screen
 // navigation bar; ModAVD #1).
 var ConfigTemplate = [][2]string{
@@ -353,22 +354,6 @@ func (in *Instance) DataPartitionGB() (int, bool) {
 func DataDiskAutoMeta(meta *jsonord.Obj) bool {
 	s, _ := meta.Get(DataDiskModeKey).Str()
 	return s != DataDiskManual
-}
-
-// SoundMeta: the instance with metadata meta boots with a sound card (SoundKey is true; nil metadata, a missing key or
-// any other value is off).
-func SoundMeta(meta *jsonord.Obj) bool {
-	on, ok := meta.Get(SoundKey).BoolVal()
-	return ok && on
-}
-
-// SoundConfig is config.ini's sound keys for the switch: hw.audioInput and hw.audioOutput, both yes or both no.
-func SoundConfig(on bool) [][2]string {
-	v := "no"
-	if on {
-		v = "yes"
-	}
-	return [][2]string{{"hw.audioInput", v}, {"hw.audioOutput", v}}
 }
 
 // DPIMeta is the density set for the instance with metadata meta (DPIKey), 0 when none is: the resolution's own.
@@ -985,28 +970,17 @@ type UpdateOptions struct {
 	// DataDiskAuto makes the data disk automatic (dataDiskMode auto) and raises it to AutoDataPartitionGB unless it is
 	// larger already. Not together with DataPartitionGB.
 	DataDiskAuto bool
-	// Sound turns the instance's sound card on or off from its next boot: instances.<i>.sound (SoundKey) and
-	// config.ini's hw.audioInput / hw.audioOutput (SoundConfig).
-	Sound *bool
+	// Sound sets the instance's sound mode from its next boot (ModAVD/ModAVD#373): instances.<i>.sound (SoundKey) and
+	// config.ini's hw.audioInput / hw.audioOutput as a windowed boot has them (SoundConfig; each boot writes its own,
+	// ApplySound).
+	Sound *SoundMode
 }
 
-// Update writes the changed keys like AUTO-MAS write_instance_settings: hw.ramSize=<n>M and hw.cpu.ncore always
-// (current values when not changed), hw.lcd.vsync only when FPS is given, avd.ini.displayname when Title is given,
-// disk.dataPartition.size when DataPartitionGB is given, hw.audioInput / hw.audioOutput and instances.<i>.sound when
-// Sound is given, the display keys (displayChanges) and instances.<i>.dpi when Resolution, DPI or Orientation is
-// given, and instances.<i>.memoryMb always. Validates first (memory / cpu / fps steps). Returns the applied
-// changes by option name ("title", "memory_mb", "cpu", "fps", "data_partition_gb", "sound"). Takes effect at the next
-// boot.
-//
-// Sound on its own only writes the sound keys and instances.<i>.sound: nothing is validated or rewritten then.
-//
-// Otherwise, as in AUTO-MAS, the unchanged values are validated too: memory is MemoryFor (old instances get 6144 written), cores
-// hw.cpu.ncore (DefaultCPU when unreadable), and the instance's data partition must still be within range unless a
-// new DataPartitionGB is given (an old 8 GB instance can be raised that way). A given empty Title means the AVD name,
-// like Create.
-//
-// The whole update runs under the instance's root.LockInstanceConfig, from reading the current values (they are
-// written back as they were read) to instances.<i>.
+// Update validates requested settings and returns the applied values for the next boot.
+// Memory, CPU, and FPS are written only when supplied. A memory update writes both hw.ramSize
+// and instances.<i>.memoryMb. An empty Title resets the display name to the AVD name.
+// Except for a sound-only update, the resulting data partition size must be within range.
+// The whole update runs under the instance's root.LockInstanceConfig.
 func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	l, noDir, err := lockInstance(r, i)
 	if err != nil {
@@ -1020,20 +994,22 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Sound alone is not an AUTO-MAS hardware edit: like the diagnostics switch it neither validates nor rewrites the
-	// unrelated values (an old out-of-range data disk, AUTO-MAS's automatic memory), only the sound keys.
+	if opt.Sound != nil && !opt.Sound.Valid() {
+		return nil, soundModeInvalid()
+	}
+	// Sound alone also works with an old out-of-range data disk.
 	if opt.Sound != nil && opt.Title == nil && opt.MemoryMB == nil && opt.CPU == nil && opt.FPS == nil &&
 		opt.Resolution == nil && opt.DPI == nil && opt.Orientation == nil && opt.DataPartitionGB == nil && !opt.DataDiskAuto {
 		if _, err := r.ReadMetadata(); err != nil {
 			return nil, err
 		}
-		if err := writeInstanceConfig(r, i, SoundConfig(*opt.Sound)); err != nil {
+		if err := writeInstanceConfig(r, i, SoundConfig(opt.Sound.On())); err != nil {
 			return nil, err
 		}
-		if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{SoundKey: jsonord.NewBool(*opt.Sound)}); err != nil {
+		if err := r.UpdateInstanceMeta(i, map[string]*jsonord.Value{SoundKey: jsonord.NewString(string(*opt.Sound))}); err != nil {
 			return nil, err
 		}
-		return map[string]any{"sound": *opt.Sound}, nil
+		return soundApplied(map[string]any{}, *opt.Sound), nil
 	}
 	if opt.Title != nil {
 		if err := validateTitle(*opt.Title); err != nil {
@@ -1063,17 +1039,6 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 			return nil, err
 		}
 	}
-	memoryArg := opt.MemoryMB
-	if memoryArg == nil {
-		current := MemoryFor(r, i)
-		memoryArg = &current
-	}
-	cpuArg := opt.CPU
-	if cpuArg == nil {
-		if n, ok := in.CPU(); ok {
-			cpuArg = &n
-		}
-	}
 	if opt.DataDiskAuto && opt.DataPartitionGB != nil {
 		return nil, errs.New(errs.InvalidArgument, "数据盘只能二选一：自动扩盘，或者指定大小")
 	}
@@ -1092,7 +1057,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 		dataArg = &auto
 	}
-	memory, cpu, data, err := ValidateOptions(memoryArg, cpuArg, dataArg)
+	memory, cpu, data, err := ValidateOptions(opt.MemoryMB, opt.CPU, dataArg)
 	if err != nil {
 		return nil, err
 	}
@@ -1105,7 +1070,13 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		return nil, err
 	}
 
-	changes := [][2]string{{"hw.ramSize", strconv.Itoa(memory) + "M"}, {"hw.cpu.ncore", strconv.Itoa(cpu)}}
+	var changes [][2]string
+	if opt.MemoryMB != nil {
+		changes = append(changes, [2]string{"hw.ramSize", strconv.Itoa(memory) + "M"})
+	}
+	if opt.CPU != nil {
+		changes = append(changes, [2]string{"hw.cpu.ncore", strconv.Itoa(cpu)})
+	}
 	if opt.FPS != nil {
 		changes = append(changes, [2]string{"hw.lcd.vsync", strconv.Itoa(fps)})
 	}
@@ -1124,7 +1095,7 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		changes = append(changes, [2]string{"disk.dataPartition.size", strconv.Itoa(data) + "G"})
 	}
 	if opt.Sound != nil {
-		changes = append(changes, SoundConfig(*opt.Sound)...)
+		changes = append(changes, SoundConfig(opt.Sound.On())...)
 	}
 	title := ""
 	if opt.Title != nil {
@@ -1137,8 +1108,10 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 	if err := writeInstanceConfig(r, i, changes); err != nil {
 		return nil, err
 	}
-	// memory goes into the metadata every time: boots pass it as -memory, so old "auto" instances get a fixed value
-	metaChanges := map[string]*jsonord.Value{"memoryMb": jsonord.NewInt(int64(memory))}
+	metaChanges := map[string]*jsonord.Value{}
+	if opt.MemoryMB != nil {
+		metaChanges["memoryMb"] = jsonord.NewInt(int64(memory))
+	}
 	switch {
 	case opt.DataDiskAuto:
 		metaChanges[DataDiskModeKey] = jsonord.NewString(DataDiskAuto)
@@ -1146,13 +1119,15 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		metaChanges[DataDiskModeKey] = jsonord.NewString(DataDiskManual)
 	}
 	if opt.Sound != nil {
-		metaChanges[SoundKey] = jsonord.NewBool(*opt.Sound)
+		metaChanges[SoundKey] = jsonord.NewString(string(*opt.Sound))
 	}
 	if opt.DPI != nil && *opt.DPI != 0 {
 		metaChanges[DPIKey] = jsonord.NewInt(int64(*opt.DPI))
 	}
-	if err := r.UpdateInstanceMeta(i, metaChanges); err != nil {
-		return nil, err
+	if len(metaChanges) > 0 {
+		if err := r.UpdateInstanceMeta(i, metaChanges); err != nil {
+			return nil, err
+		}
 	}
 	if opt.DPI != nil && *opt.DPI == 0 {
 		if err := r.EditInstanceMeta(i, func(meta *jsonord.Obj) error { meta.Delete(DPIKey); return nil }); err != nil {
@@ -1189,9 +1164,40 @@ func Update(r *root.Root, i int, opt UpdateOptions) (map[string]any, error) {
 		}
 	}
 	if opt.Sound != nil {
-		applied["sound"] = *opt.Sound
+		soundApplied(applied, *opt.Sound)
 	}
 	return applied, nil
+}
+
+// soundApplied adds the sound mode to Update's applied values as its string (ModAVD/ModAVD#373).
+func soundApplied(applied map[string]any, m SoundMode) map[string]any {
+	applied["sound"] = string(m)
+	return applied
+}
+
+// SaveUserOrientation records a successful title-bar click while the instance runs.
+func SaveUserOrientation(r *root.Root, i int, orientation string) error {
+	l, err := r.LockInstanceConfig(i)
+	if err != nil {
+		return err
+	}
+	defer l.Unlock()
+	return SaveUserOrientationLocked(r, i, orientation)
+}
+
+// SaveUserOrientationLocked updates only the orientation while the caller holds
+// LockInstanceConfig, including callers coordinating a turn with boot setup.
+func SaveUserOrientationLocked(r *root.Root, i int, orientation string) error {
+	if !slices.Contains(OrientationChoices, orientation) {
+		return errs.New(errs.InvalidArgument, "方向只能选 landscape（横屏）或 portrait（竖屏）")
+	}
+	path := ConfigPath(r, i)
+	cfg, err := ReadIni(path)
+	if err != nil || cfg.Len() == 0 {
+		return configUnreadable(i, err)
+	}
+	cfg.Set("hw.initialOrientation", orientation)
+	return WriteIni(path, cfg)
 }
 
 // configUnreadable is AUTO-MAS's "实例 mas_<i> 的配置读不出" (raised for a missing, unreadable or empty config.ini).
@@ -1204,13 +1210,16 @@ func configUnreadable(i int, cause error) error {
 	return errs.Wrap(code, cause, fmt.Sprintf("实例 %s 的配置读不出", root.AvdName(i)))
 }
 
-// writeInstanceConfig is AUTO-MAS write_instance_config: read config.ini (refusing an empty one), apply changes in
-// order, write it back. The caller holds the instance's root.LockInstanceConfig.
+// writeInstanceConfig reads a nonempty config.ini and writes the supplied changes in order.
+// The caller holds the instance's root.LockInstanceConfig.
 func writeInstanceConfig(r *root.Root, i int, changes [][2]string) error {
 	path := ConfigPath(r, i)
 	cfg, err := ReadIni(path)
 	if err != nil || cfg.Len() == 0 {
 		return configUnreadable(i, err)
+	}
+	if len(changes) == 0 {
+		return nil
 	}
 	for _, kv := range changes {
 		cfg.Set(kv[0], kv[1])
@@ -1292,8 +1301,7 @@ func DisplayChanges(cfg *Ini, dpi int) [][2]string {
 // displayChanges: dpi 0 is the resolution's own density. orientation "" leaves the orientation alone: the size keeps
 // cfg's (an old instance whose height is larger stays that way) and hw.initialOrientation is not written. A given
 // orientation writes the landscape canvas of the resolution and hw.initialOrientation: portrait is the same wide
-// canvas turned (ModAVD/ModAVD#247), the emulator (from 0.43.0, ModAVD/ModAVD#225) sets the guest's user_rotation
-// from hw.initialOrientation (landscape 0, portrait 3) and the boot sets the same (emu setupOrientation).
+// canvas turned (ModAVD/ModAVD#247).
 func displayChanges(cfg *Ini, resolution int, orientation string, dpi int) [][2]string {
 	width, height, density := 1280, 720, 240
 	if resolution == 1080 {
