@@ -4,8 +4,12 @@
 // (component status request or fetch fails), store=download|import (the root has the Google Play Store's five files,
 // fetched or imported), storefail=1 (an instance's 补全 Google Play 商店 fails in the guest and leaves it partial),
 // nogsf=1 (复制 GSF ID finds no ID yet), ksu=none|ready|download (KernelSU's files: a build without the official
-// module and nothing imported; imported; downloadable, the default), locale=real (the language comes from the real
-// server's /api/locale, so the page can be seen in English; the instances are still the mock's). window.__mockShots counts
+// module and nothing imported; imported; downloadable, the default), check=notready|missing|warn|accel (the check of notready:
+// components missing and no hardware virtualization; only the components missing; a hint only; no hardware virtualization
+// and a hint, the components there) with the scenario's instances, createfail=1 (one more instance left 新建失败 with no
+// task behind it, as if created from the command line),
+// locale=real (GET / PUT /api/locale go to the real server, so the page can be seen in English; the instances are still the
+// mock's). window.__mockShots counts
 // screenshot requests per instance. Never used in production: the server does not serve /dev/.
 // Screens are drawn on a canvas: abstract shapes only, no real game content.
 
@@ -288,10 +292,15 @@ function checkResult() {
     { id: 'launcher', name: '轻量桌面 µLauncher', version: '0.6.1', build: '', installed: true, optional: true, local_sdk: false },
     { id: 'ime', name: '宿主输入法', version: '1.2.0', build: '', installed: true, optional: true, local_sdk: false },
   ];
-  if (db.check === 'warn') {
+  // accel: another blocking item failed (no hardware virtualization) with a hint beside it, the components all there
+  if (db.check === 'accel') {
+    Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
+  }
+  if (db.check === 'warn' || db.check === 'accel') {
     Object.assign(items[4], { ok: false, reason: '没有找到能用 Vulkan 的显卡（只有 Microsoft Basic Render Driver）', advice: '安装或更新显卡驱动（NVIDIA / AMD / Intel 官网驱动自带 Vulkan）。没有可用的显卡时模拟器只能软件渲染，游戏会占满 CPU，性能会很差' });
   }
-  if (db.check === 'notready' && !db.componentsReady) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
+  const missing = (db.check === 'notready' || db.check === 'missing') && !db.componentsReady;
+  if (missing) Object.assign(items[1], { ok: false, reason: '这个目录里缺少：平台工具（adb）、系统镜像 Android 14 Google APIs x86_64', advice: '在管理器里点「补全组件」，或运行 tools\\modavd.exe components fetch；它会先显示《Android 软件开发套件许可协议》，输入 y 同意后从官方渠道下载 adb 和系统镜像（约 1.5 GB，中断了再运行会接着下），完成后再检查一次' });
   if (db.check === 'notready') {
     Object.assign(items[3], { ok: false, reason: '硬件虚拟化（Windows 虚拟机监控程序平台）不可用，ModAVD 无法启动（检查结果：WHPX is not installed）', advice: '先在 BIOS/UEFI 里打开 VT-x/SVM，再在「启用或关闭 Windows 功能」里勾选「Windows 虚拟机监控程序平台」，然后重启' });
     Object.assign(items[4], { ok: null, reason: '查不了 Vulkan：探测程序 8 秒内没有结束' });
@@ -299,7 +308,7 @@ function checkResult() {
     // the host IME is optional and stays missing, also after a fetch (it is not a downloaded component)
     comps[4].installed = false; comps[4].version = '';
   }
-  if (db.check === 'notready' && !db.componentsReady) {
+  if (missing) {
     comps[0].installed = false; comps[0].version = '';
     comps[2].installed = false; comps[2].version = ''; comps[2].build = '';
   }
@@ -563,7 +572,7 @@ function runDiag(j, kind = j.kind, store = false) {
         db.componentsReady = true;
         if (store) db.store = { ready: true, source: 'download' };
         finishJob(j, { root: ROOT, license: 'Android SDK License', license_source: 'Google 中国下载（mock）', components: componentList(), downloads: [] });
-      } else finishJob(j, { zip_path: `${ROOT}\\logs\\ModAVD-问题信息-mock.zip`, zip_size: '1.2 MB', problems: [], mas_found: true, entries: ['summary.txt'],
+      } else finishJob(j, { zip_path: `${ROOT}\\logs\\ModAVD-问题信息-mock.zip`, zip_bytes: 1258291, zip_size: '1.2 MB', problems: [], mas_found: true, entries: ['summary.txt'],
         privacy_note: '隐私提示（mock）：问题包只保存在本机，不会自动上传。\r\n- 可以公开：summary.txt 和日志。\r\n- 不要公开：crash 文件夹。' });
     }
   }, 500);
@@ -1022,6 +1031,8 @@ async function handle(url, init) {
     if (db.jobs.some((j) => j.kind === 'collect-info' && j.state === 'running')) return errResp('busy', '收集问题信息正在进行');
     const j = newJob('collect-info', -1); runDiag(j); return json(j, 202);
   }
+  if (p === '/api/diag/recent-instances' && method === 'GET') return json({ instances: [...db.insts.values()].filter(x => x.initialized).map(x => x.index),
+    sizes: Object.fromEntries([...db.insts.values()].filter(x => x.initialized).map(x => [x.index, (x.index + 1) * 3 * 2 ** 20])), shared_bytes: 6 * 2 ** 20, limit_bytes: 0 });
   if (p === '/api/diag/report-config' && method === 'GET') return json({ text: `ModAVD mock 配置信息\nroot=${ROOT}` });
   if (p === '/api/check') {
     await sleep(url.searchParams.get('refresh') ? 2400 : 1300);
@@ -1350,6 +1361,17 @@ export function install(scenario, params) {
   db.realLocale = params.get('locale') === 'real';
   window.__mockShots = {};
   setup(scenario);
+  // createfail=1: one more instance left 新建失败 with no task of this manager behind it (created from the command line)
+  if (params.get('createfail') === '1') {
+    const i = INDEXES.find((x) => !db.insts.has(x));
+    if (i != null) {
+      const inst = mk(i, '命令行新建', { initialized: false });
+      Object.assign(inst, { status: 'create_failed', creation: '',
+        creation_error: `实例 ${i} 首次初始化没做完：安卓开机超时（180 秒内没有 sys.boot_completed）`,
+        creation_log: `${ROOT}\\logs\\mas_${i}-create.log` });
+    }
+  }
+  if (['notready', 'missing', 'warn', 'accel'].includes(params.get('check'))) db.check = params.get('check');
   const real = window.fetch.bind(window);
   window.fetch = (input, init = {}) => {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);

@@ -3,14 +3,14 @@
 
 import { t, colon, comma } from './i18n.js';
 import { h, icon, btn, ibtn, keyed, setText, attr } from './dom.js';
-import { S, lastJob, rootBlocked, ksuOffered } from './store.js';
+import { S, lastJob, jobsSorted, rootBlocked, ksuOffered } from './store.js';
 import { label, ownTitle, stripInst, pct, cfgText } from './format.js';
 import * as A from './actions.js';
 import { openMenu } from './ui.js';
 import { openSettings, openDelete } from './forms.js';
 import { openProxy, markOf } from './proxy.js';
 import { openViewer, openLogs } from './viewer.js';
-import { openActivity } from './panels.js';
+import * as panels from './panels.js';
 import { openPlayStore, openGSFID } from './playstore.js';
 import { openKernelSU, openKernelSUModules } from './kernelsu.js';
 import { openGLES32, GLES32_NOTE } from './gles32.js';
@@ -21,7 +21,7 @@ let io;
 let skeleton = null;
 let view = 'card';
 const $apk = () => document.getElementById('apkInput');
-const BLOCKED = t('这个目录现在还不能开机，先按上方提示处理');
+const BLOCKED = t('这个目录现在还不能开机，先在顶栏「组件」里处理');
 const FIRST_START = t('首次开机会做初始化，约 1⁠–⁠2 分钟');
 
 export function initGrid(el) {
@@ -60,14 +60,6 @@ function pickApk(i) {
   $apk().click();
 }
 
-// The 开机 button while the root cannot boot: show where the reason is instead of starting a job that fails.
-function goBanner() {
-  const b = document.getElementById('banner');
-  if (!b || b.hidden) return;
-  b.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  const f = document.getElementById('bannerCheck');
-  if (f) f.focus({ preventScroll: true });
-}
 
 // What a card shows: the instance status refined by the job running on it.
 export function viewState(inst) {
@@ -166,7 +158,7 @@ function makeCard(i) {
   //    word and not a line; the label showing or not never changes the card's height.
   //  - There is no box under the card: nothing is added below the config line, so no state makes a card taller than
   //    another. The reason of a failure (开机失败, 新建失败) is the status label's hover text, and clicking the label
-  //    opens 活动 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
+  //    opens 问题反馈 at that task; software rendering and a data disk that is nearly full are lines on the name's hover
   //    text, the first start's setup (about 1–2 minutes) is a line on the 开机 button's hover text.
   //  - The cat head (pmark) is a single-glyph block too: an icon-only button that opens the 按应用走代理 dialog. It is
   //    the only mark that is clickable and the only one that can carry a state colour, and only when something is wrong:
@@ -190,8 +182,9 @@ function makeCard(i) {
   c.cfg = h('span', { 'aria-hidden': 'true' });
   c.cfgFull = h('span', { class: 'sr-only' });
   c.pillText = h('span');
-  // 开机失败 and 新建失败: the label is the way to the reason (its hover text) and to the task in 活动 (click, Enter, Space)
-  const showFailure = () => { if (c.failure) openActivity(c.failure.job); };
+  // 开机失败 and 新建失败: the label is the way to the reason (its hover text) and to the task in 问题反馈 (click, Enter,
+  // Space), landed on the way a click on the glowing 问题反馈 lands on a failure
+  const showFailure = () => { if (c.failure) panels.openActivity(c.failure.job, c.failure.inst); };
   c.pill = h('span', { class: 'pill', onclick: showFailure,
     onkeydown: (e) => { if (c.failure && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); showFailure(); } } }, c.pillText);
   const copyAdb = () => A.copy(c.inst.adb_address);
@@ -201,7 +194,8 @@ function makeCard(i) {
   c.adbList = h('div', { class: 'adb' }, c.adb, c.copy);
   c.primary = btn('btn btn-power', null, () => {
     const m = c.primary.dataset.mode;
-    if (m === 'blocked') goBanner();
+    // the root cannot boot: 组件 at what keeps it from booting, instead of starting a job that fails
+    if (m === 'blocked') panels.openComponents();
     else if (m === 'start') A.start(i);
     else if (m === 'stop') A.stop(i);
     else if (m === 'resume') A.resumeCreate(i);
@@ -261,7 +255,7 @@ function updateCard(c, inst) {
   if (v.key === 'error') pt = FAIL[v.failed.kind];
   setText(c.pillText, pt);
   // the card view leaves 运行中 and 已关机 out (screen and power button say it); the label stays for screen readers
-  // 开机失败 and 新建失败: the hover text is the reason and the advice, the label opens 活动 at the task
+  // 开机失败 and 新建失败: the hover text is the reason and the advice, the label opens 问题反馈 at the task
   const failure = failureOf(inst, v);
   c.failure = failure;
   attr(c.pill, 'class', 'pill tone-' + tone + (v.key === 'online' || v.key === 'offline' ? ' pill-quiet' : '') + (failure ? ' pill-link' : ''));
@@ -341,14 +335,18 @@ function updateCard(c, inst) {
   if (live && !c.url) tick();
 }
 
-// What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text) and the job in 活动 (null:
-// none known, 活动 opens without one). Nothing else is shown on the card about it.
+// What the 开机失败 / 新建失败 label says and opens: the reason and the advice (its hover text), and where 问题反馈
+// lands in 最近任务和消息: job, the task's row; inst, for a 新建失败 with no 新建 / 重试初始化 task of this manager
+// behind it (created from the command line), the instance's own row on top of the list. Nothing else is shown on the
+// card about it.
 function failureOf(inst, v) {
   if (v.key === 'createfail') {
+    // the newest 新建 / 重试初始化 task of this instance, failed or canceled: 问题反馈 lists the instance as that task
+    const job = jobsSorted().find((j) => j.index === inst.index && (j.kind === 'create' || j.kind === 'resume'));
     return { text: t('新建失败：{reason}', { reason: inst.creation_error || t('初始化没做完') }),
       advice: inst.creation_log ? t('点「重试初始化」再做一次，或在「更多」里删除这台实例；日志 {log}', { log: inst.creation_log })
         : t('点「重试初始化」再做一次，或在「更多」里删除这台实例'),
-      job: v.failed && v.failed.kind === 'create' ? v.failed.id : null };
+      job: job ? job.id : null, inst: job ? null : inst.index };
   }
   if (v.key !== 'error') return null;
   const e = v.failed.error || {};
@@ -386,7 +384,7 @@ function menuItems(c) {
     { label: t('查看日志'), icon: 'file', run: () => openLogs(i) },
     { label: t('打开目录'), icon: 'folder', run: () => A.openFolder('instance', i) },
     { sep: true },
-    { label: t('设置…'), icon: 'sliders', disabled: fresh, run: () => openSettings(i) },
+    { label: t('设置…'), icon: 'gear', disabled: fresh, run: () => openSettings(i) },
     { label: t('按应用走代理…'), icon: 'cat', disabled: fresh, run: () => openProxy(i) },
     { label: t('删除…'), icon: 'trash', danger: true, disabled: running || busy, hint: running || busy ? t('先关机') : '', run: () => openDelete(i) },
   ];

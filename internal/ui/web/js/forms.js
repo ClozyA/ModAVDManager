@@ -241,12 +241,12 @@ export function openCreate() {
           orientation: orientation === 'portrait' ? 'portrait' : undefined, data_partition_gb: d.auto ? undefined : d.gb,
           count: n > 1 ? n : undefined,
         });
-        // several: a job each, run one after another by the server (the later ones wait in 活动)
+        // several: a job each, run one after another by the server (the later ones wait in 问题反馈's 最近任务)
         for (const job of res.jobs || [res]) {
           A.onJob(job);
           S.watch.add(job.id);
         }
-        if (res.jobs) return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }), text: t('按编号一台做完再建下一台，每台{time}；进度在「活动」里，关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
+        if (res.jobs) return { title: t('正在依次新建 {n} 台实例', { n: res.jobs.length }), text: t('按编号一台做完再建下一台，每台{time}；进度在「问题反馈」的最近任务里，关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
         return { title: t('正在新建实例 {index}', { index: res.index }), text: t('后台无头开机做完初始化后关机，{time}；关掉窗口也会在后台做完。', { time: CREATE_TIME }) };
       });
     },
@@ -254,7 +254,8 @@ export function openCreate() {
 }
 
 // ---- settings
-export function openSettings(i) {
+// field: 'memory' focuses the memory choice (「调小内存」 on a 内存不够 failure in 问题反馈)
+export function openSettings(i, field) {
   const inst0 = instance(i);
   if (!inst0 || settingsOpen.has(i)) return;
   const cfg = inst0.config || {};
@@ -284,7 +285,7 @@ export function openSettings(i) {
   let confirmation = null;
   const ctl = openDialog({
     title: t('设置'), sub: label(inst0), cls: 'drawer', form: true,
-    focus: '#s-title',
+    focus: field === 'memory' ? '#s-memory_mb' : '#s-title',
     body: h('div', { class: 'dlg-body' }, runNote,
       h('h3', { class: 'sec-title', text: t('可以修改') }),
       h('div', { class: 'fields' },
