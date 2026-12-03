@@ -235,6 +235,12 @@
     0 32px 72px -16px rgba(0, 0, 0, 0.78) !important;
 }
 
+/* Reka UI poppers (USelect / UDropdownMenu / UPopover / UTooltip) default to inline z-index: auto,
+   which falls behind UModal overlays (z-50). Lift all poppers above modals so dropdowns inside dialogs work. */
+[data-reka-popper-content-wrapper] {
+  z-index: 100 !important;
+}
+
 /* Crisp custom scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
