@@ -114,3 +114,9 @@ export function syncHostTheme(dark: boolean): void {
   if (!isFramelessHost) return
   postToHost({ type: 'theme', dark })
 }
+
+export function openExternalURL(url: string): boolean {
+  if (!isFramelessHost || !getWebView()) return false
+  postToHost({ type: 'openExternal', url })
+  return true
+}

@@ -43,14 +43,15 @@ func launchWebView2(url, profile string, dev bool) (*Window, error) {
 		return nil, win.ErrWebView2NotFound
 	}
 	wv, err := win.OpenWebView2Window(win.WebView2Options{
-		Title:       "ModAVD 管理器",
-		URL:         url,
-		UserDataDir: profile,
-		Width:       1220,
-		Height:      800,
-		MinWidth:    860,
-		MinHeight:   580,
-		DevTools:    dev,
+		Title:          "ModAVD 管理器",
+		URL:            url,
+		UserDataDir:    profile,
+		Width:          1220,
+		Height:         800,
+		MinWidth:       860,
+		MinHeight:      580,
+		DevTools:       dev,
+		OnOpenExternal: func(rawURL string) { _ = shellOpen(rawURL) },
 	})
 	if err != nil {
 		return nil, err

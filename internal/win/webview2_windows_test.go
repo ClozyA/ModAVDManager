@@ -37,3 +37,23 @@ func TestParseHostMessageAndResizeHitTest(t *testing.T) {
 		t.Fatal("invalid JSON should fail")
 	}
 }
+
+func TestExternalURLDetection(t *testing.T) {
+	base := "http://127.0.0.1:54321/?t=abc"
+	if isExternalURL(base, "http://127.0.0.1:54321/?open=check") {
+		t.Fatal("same-origin manager URL must not be treated as external")
+	}
+	if !isExternalURL(base, "https://github.com/ModAVD/ModAVD") {
+		t.Fatal("GitHub URL must be treated as external")
+	}
+	if isExternalURL(base, "javascript:alert(1)") || isExternalURL(base, "file:///C:/Windows/win.ini") {
+		t.Fatal("non-http(s) schemes must never be opened externally")
+	}
+	if !isHTTPURL("https://github.com/ModAVD/ModAVD") || isHTTPURL("mailto:test@example.com") {
+		t.Fatal("isHTTPURL mismatch")
+	}
+	msg, ok := parseHostMessage(`{"type":"openExternal","url":"https://github.com/ModAVD/ModAVD"}`)
+	if !ok || msg.Type != "openExternal" || msg.URL != "https://github.com/ModAVD/ModAVD" {
+		t.Fatalf("unexpected openExternal msg: %+v, %v", msg, ok)
+	}
+}

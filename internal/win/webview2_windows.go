@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,14 +22,15 @@ var ErrWebView2NotFound = errors.New("未找到 Microsoft Edge WebView2 运行�
 
 // WebView2Options configures a frameless WebView2 host window.
 type WebView2Options struct {
-	Title       string
-	URL         string
-	UserDataDir string
-	Width       int
-	Height      int
-	MinWidth    int
-	MinHeight   int
-	DevTools    bool
+	Title          string
+	URL            string
+	UserDataDir    string
+	Width          int
+	Height         int
+	MinWidth       int
+	MinHeight      int
+	DevTools       bool
+	OnOpenExternal func(rawURL string)
 }
 
 // WebView2Window is a frameless native Win32 window hosting Edge WebView2 with zero native titlebar.
@@ -46,12 +48,14 @@ type WebView2Window struct {
 	readyOnce sync.Once
 
 	// COM interfaces and handlers kept alive on the struct for the window's lifetime.
-	env         *iCoreWebView2Environment
-	controller  *iCoreWebView2Controller
-	webview     *iCoreWebView2
-	envHandler  comEnvCompletedHandler
-	ctrlHandler comCtrlCompletedHandler
-	msgHandler  comWebMsgHandler
+	env             *iCoreWebView2Environment
+	controller      *iCoreWebView2Controller
+	webview         *iCoreWebView2
+	envHandler      comEnvCompletedHandler
+	ctrlHandler     comCtrlCompletedHandler
+	msgHandler      comWebMsgHandler
+	newWinHandler   comNewWinHandler
+	navStartHandler comNavStartHandler
 }
 
 // Done is closed when the WebView2 window has been destroyed and its message loop has exited.
@@ -147,6 +151,10 @@ func OpenWebView2Window(opt WebView2Options) (*WebView2Window, error) {
 	w.ctrlHandler.host = w
 	w.msgHandler.vtbl = &wv2MsgHandlerVtbl
 	w.msgHandler.host = w
+	w.newWinHandler.vtbl = &wv2NewWinHandlerVtbl
+	w.newWinHandler.host = w
+	w.navStartHandler.vtbl = &wv2NavStartHandlerVtbl
+	w.navStartHandler.host = w
 
 	go w.runLoop(dllPath)
 
@@ -437,13 +445,15 @@ var (
 	wv2HostsMu sync.RWMutex
 	wv2Hosts   = map[uintptr]*WebView2Window{}
 
-	wv2InitOnce        sync.Once
-	wv2ClassRegOnce    sync.Once
-	wv2ClassRegErr     error
-	wv2WndProcCB       uintptr
-	wv2EnvHandlerVtbl  comHandlerVtbl
-	wv2CtrlHandlerVtbl comHandlerVtbl
-	wv2MsgHandlerVtbl  comHandlerVtbl
+	wv2InitOnce            sync.Once
+	wv2ClassRegOnce        sync.Once
+	wv2ClassRegErr         error
+	wv2WndProcCB           uintptr
+	wv2EnvHandlerVtbl      comHandlerVtbl
+	wv2CtrlHandlerVtbl     comHandlerVtbl
+	wv2MsgHandlerVtbl      comHandlerVtbl
+	wv2NewWinHandlerVtbl   comHandlerVtbl
+	wv2NavStartHandlerVtbl comHandlerVtbl
 )
 
 func initWV2Callbacks() {
@@ -470,6 +480,18 @@ func initWV2Callbacks() {
 			AddRef:         addRef,
 			Release:        release,
 			Invoke:         syscall.NewCallback(comWebMsgInvoke),
+		}
+		wv2NewWinHandlerVtbl = comHandlerVtbl{
+			QueryInterface: qi,
+			AddRef:         addRef,
+			Release:        release,
+			Invoke:         syscall.NewCallback(comNewWinInvoke),
+		}
+		wv2NavStartHandlerVtbl = comHandlerVtbl{
+			QueryInterface: qi,
+			AddRef:         addRef,
+			Release:        release,
+			Invoke:         syscall.NewCallback(comNavStartInvoke),
 		}
 	})
 }
@@ -680,6 +702,38 @@ type hostMessage struct {
 	Type string `json:"type"`
 	Edge string `json:"edge,omitempty"`
 	Dark bool   `json:"dark,omitempty"`
+	URL  string `json:"url,omitempty"`
+}
+
+func isHTTPURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")
+}
+
+func isExternalURL(baseURL, targetURL string) bool {
+	if !isHTTPURL(targetURL) {
+		return false
+	}
+	tu, err := url.Parse(strings.TrimSpace(targetURL))
+	if err != nil {
+		return false
+	}
+	bu, err := url.Parse(strings.TrimSpace(baseURL))
+	if err == nil && bu.Host != "" && strings.EqualFold(bu.Scheme, tu.Scheme) && strings.EqualFold(bu.Host, tu.Host) {
+		return false
+	}
+	return true
+}
+
+func (w *WebView2Window) openExternal(rawURL string) {
+	u := strings.TrimSpace(rawURL)
+	if !isHTTPURL(u) || w.opt.OnOpenExternal == nil {
+		return
+	}
+	go w.opt.OnOpenExternal(u)
 }
 
 func parseHostMessage(raw string) (hostMessage, bool) {
@@ -755,6 +809,8 @@ func (w *WebView2Window) handleWebMessage(rawJSON string) {
 		w.setDarkFrame(msg.Dark)
 	case "ready":
 		w.pushWindowState()
+	case "openExternal":
+		w.openExternal(msg.URL)
 	}
 }
 
@@ -898,6 +954,16 @@ type comWebMsgHandler struct {
 	host *WebView2Window
 }
 
+type comNewWinHandler struct {
+	vtbl *comHandlerVtbl
+	host *WebView2Window
+}
+
+type comNavStartHandler struct {
+	vtbl *comHandlerVtbl
+	host *WebView2Window
+}
+
 func comQueryInterface(this, _ uintptr, out *uintptr) uintptr {
 	if out != nil {
 		*out = this
@@ -959,8 +1025,10 @@ func comCtrlCompletedInvoke(h *comCtrlCompletedHandler, hr uintptr, ctrl *iCoreW
 		settings.Release()
 	}
 
-	var token int64
-	wv.AddWebMessageReceived(uintptr(unsafe.Pointer(&w.msgHandler)), &token)
+	var msgToken, newWinToken, navStartToken int64
+	wv.AddWebMessageReceived(uintptr(unsafe.Pointer(&w.msgHandler)), &msgToken)
+	wv.AddNewWindowRequested(uintptr(unsafe.Pointer(&w.newWinHandler)), &newWinToken)
+	wv.AddNavigationStarting(uintptr(unsafe.Pointer(&w.navStartHandler)), &navStartToken)
 	w.syncBounds()
 	ctrl.PutIsVisible(true)
 	wv.Navigate(w.opt.URL)
@@ -978,6 +1046,29 @@ func comWebMsgInvoke(h *comWebMsgHandler, _ uintptr, args *iCoreWebView2WebMessa
 	}
 	if raw, ok := args.GetWebMessageAsJSON(); ok {
 		h.host.handleWebMessage(raw)
+	}
+	return 0
+}
+
+func comNewWinInvoke(h *comNewWinHandler, _ uintptr, args *iCoreWebView2NewWindowRequestedEventArgs) uintptr {
+	if h == nil || h.host == nil || args == nil {
+		return 0
+	}
+	// Always suppress embedded WebView2 popups and hand http/https targets to the user's default browser.
+	args.PutHandled(true)
+	if uri, ok := args.GetUri(); ok {
+		h.host.openExternal(uri)
+	}
+	return 0
+}
+
+func comNavStartInvoke(h *comNavStartHandler, _ uintptr, args *iCoreWebView2NavigationStartingEventArgs) uintptr {
+	if h == nil || h.host == nil || args == nil {
+		return 0
+	}
+	if uri, ok := args.GetUri(); ok && isExternalURL(h.host.opt.URL, uri) {
+		args.PutCancel(true)
+		h.host.openExternal(uri)
 	}
 	return 0
 }
@@ -1110,6 +1201,16 @@ type iCoreWebView2Vtbl struct {
 	PostWebMessageAsString                 uintptr
 	AddWebMessageReceived                  uintptr
 	RemoveWebMessageReceived               uintptr
+	CallDevToolsProtocolMethod             uintptr
+	GetBrowserProcessID                    uintptr
+	GetCanGoBack                           uintptr
+	GetCanGoForward                        uintptr
+	GoBack                                 uintptr
+	GoForward                              uintptr
+	GetDevToolsProtocolEventReceiver       uintptr
+	Stop                                   uintptr
+	AddNewWindowRequested                  uintptr
+	RemoveNewWindowRequested               uintptr
 }
 
 type iCoreWebView2 struct {
@@ -1148,6 +1249,14 @@ func (v *iCoreWebView2) PostWebMessageAsJSON(payload string) {
 
 func (v *iCoreWebView2) AddWebMessageReceived(handler uintptr, token *int64) {
 	syscall.SyscallN(v.vtbl.AddWebMessageReceived, uintptr(unsafe.Pointer(v)), handler, uintptr(unsafe.Pointer(token)))
+}
+
+func (v *iCoreWebView2) AddNewWindowRequested(handler uintptr, token *int64) {
+	syscall.SyscallN(v.vtbl.AddNewWindowRequested, uintptr(unsafe.Pointer(v)), handler, uintptr(unsafe.Pointer(token)))
+}
+
+func (v *iCoreWebView2) AddNavigationStarting(handler uintptr, token *int64) {
+	syscall.SyscallN(v.vtbl.AddNavigationStarting, uintptr(unsafe.Pointer(v)), handler, uintptr(unsafe.Pointer(token)))
 }
 
 // ICoreWebView2Settings (exact vtable order from WebView2.h)
@@ -1226,6 +1335,74 @@ func (a *iCoreWebView2WebMessageReceivedEventArgs) GetWebMessageAsJSON() (string
 	}
 	defer wv2CoTaskMemFree.Call(uintptr(unsafe.Pointer(ptr)))
 	return wv2UTF16PtrToString(ptr), true
+}
+
+// ICoreWebView2NewWindowRequestedEventArgs (exact vtable order from WebView2.h)
+type iCoreWebView2NewWindowRequestedEventArgsVtbl struct {
+	comUnknownVtbl
+	GetUri             uintptr
+	PutNewWindow       uintptr
+	GetNewWindow       uintptr
+	PutHandled         uintptr
+	GetHandled         uintptr
+	GetIsUserInitiated uintptr
+	GetDeferral        uintptr
+}
+
+type iCoreWebView2NewWindowRequestedEventArgs struct {
+	vtbl *iCoreWebView2NewWindowRequestedEventArgsVtbl
+}
+
+func (a *iCoreWebView2NewWindowRequestedEventArgs) GetUri() (string, bool) {
+	var ptr *uint16
+	hr, _, _ := syscall.SyscallN(a.vtbl.GetUri, uintptr(unsafe.Pointer(a)), uintptr(unsafe.Pointer(&ptr)))
+	if int32(hr) < 0 || ptr == nil {
+		return "", false
+	}
+	defer wv2CoTaskMemFree.Call(uintptr(unsafe.Pointer(ptr)))
+	return wv2UTF16PtrToString(ptr), true
+}
+
+func (a *iCoreWebView2NewWindowRequestedEventArgs) PutHandled(handled bool) {
+	var b uintptr
+	if handled {
+		b = 1
+	}
+	syscall.SyscallN(a.vtbl.PutHandled, uintptr(unsafe.Pointer(a)), b)
+}
+
+// ICoreWebView2NavigationStartingEventArgs (exact vtable order from WebView2.h)
+type iCoreWebView2NavigationStartingEventArgsVtbl struct {
+	comUnknownVtbl
+	GetUri             uintptr
+	GetIsUserInitiated uintptr
+	GetIsRedirected    uintptr
+	GetRequestHeaders  uintptr
+	GetCancel          uintptr
+	PutCancel          uintptr
+	GetNavigationId    uintptr
+}
+
+type iCoreWebView2NavigationStartingEventArgs struct {
+	vtbl *iCoreWebView2NavigationStartingEventArgsVtbl
+}
+
+func (a *iCoreWebView2NavigationStartingEventArgs) GetUri() (string, bool) {
+	var ptr *uint16
+	hr, _, _ := syscall.SyscallN(a.vtbl.GetUri, uintptr(unsafe.Pointer(a)), uintptr(unsafe.Pointer(&ptr)))
+	if int32(hr) < 0 || ptr == nil {
+		return "", false
+	}
+	defer wv2CoTaskMemFree.Call(uintptr(unsafe.Pointer(ptr)))
+	return wv2UTF16PtrToString(ptr), true
+}
+
+func (a *iCoreWebView2NavigationStartingEventArgs) PutCancel(cancel bool) {
+	var b uintptr
+	if cancel {
+		b = 1
+	}
+	syscall.SyscallN(a.vtbl.PutCancel, uintptr(unsafe.Pointer(a)), b)
 }
 
 func wv2UTF16PtrToString(p *uint16) string {

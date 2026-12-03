@@ -1,4 +1,5 @@
 import { computed, reactive, type ComputedRef } from 'vue'
+import { openExternalURL } from '../utils/windowHost'
 
 export type DesignVariant = 'v1' | 'v1-glass'
 export type ActiveView = 'instances' | 'diagnostics' | 'activity'
@@ -1638,7 +1639,7 @@ export function createModAVDStore(): ModAVDStore {
     }
   }
 
-  // #382: Prefer backend /api/open homepage (opens system default browser), fallback to window.open if backend predates #262
+  // #382: Open in system default browser (backend /api/open homepage -> WebView2 host openExternal -> window.open)
   async function openHomepage(): Promise<void> {
     const url = 'https://github.com/ModAVD/ModAVD'
     if (state.liveMode) {
@@ -1649,6 +1650,7 @@ export function createModAVDStore(): ModAVDStore {
         // Fallback when running against a backend without "homepage" support yet
       }
     }
+    if (openExternalURL(url)) return
     window.open(url, '_blank', 'noopener,noreferrer')
   }
 
