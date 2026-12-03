@@ -597,15 +597,16 @@ func (m *Manager) bridgeRestart(ctx context.Context, i int, opt StartOptions) (*
 
 // BridgeResult is the result of `modavd bridge`.
 type BridgeResult struct {
-	Index     int      `json:"index"`
-	Action    string   `json:"action"`
-	ExitCode  int      `json:"exit_code"` // the script's
-	Installed bool     `json:"installed"` // the guest's native bridge is ours afterwards
-	Message   string   `json:"message"`   // the script's last line
-	LogFile   string   `json:"log_file"`  // the script's whole output
-	Restarted bool     `json:"restarted"` // Bridge stopped and started the instance
-	Stopped   bool     `json:"stopped"`   // it was off before and is off again
-	Warnings  []string `json:"warnings"`
+	Index            int      `json:"index"`
+	Action           string   `json:"action"`
+	ExitCode         int      `json:"exit_code"` // the script's
+	Installed        bool     `json:"installed"` // the guest's native bridge is ours afterwards
+	Message          string   `json:"message"`   // the script's last line
+	LogFile          string   `json:"log_file"`  // the script's whole output
+	Restarted        bool     `json:"restarted"` // Bridge stopped and started the instance
+	Stopped          bool     `json:"stopped"`   // it was off before and is off again
+	Warnings         []string `json:"warnings"`
+	OverlayBackupDir string   `json:"overlay_backup_dir,omitempty"`
 }
 
 // Hooks for the tests (Bridge without an emulator): how Bridge finds the instance's qemu at first, starts it (in
@@ -644,7 +645,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 	if err != nil {
 		return nil, err
 	}
-	installerRecovery := action == "recover-installer" || action == keepStockInstallerAction
+	installerRecovery := action == "recover-installer" || action == RecoverInstallerOffline || action == keepStockInstallerAction
 	if !installerRecovery {
 		if err := m.notCreated(i, "不能装卸执行桥"); err != nil {
 			return nil, err
@@ -840,7 +841,7 @@ func (m *Manager) Bridge(ctx context.Context, i int, action string) (*BridgeResu
 		}
 		return res, nil
 	}
-	return nil, errs.Newf(errs.Usage, "只能是 install、uninstall、verify、recover-installer 或 keep-stock-installer，收到「%s」", action)
+	return nil, errs.Newf(errs.Usage, "只能是 install、uninstall、verify、recover-installer、recover-installer-offline 或 keep-stock-installer，收到「%s」", action)
 }
 
 func markerExists(path string) bool {

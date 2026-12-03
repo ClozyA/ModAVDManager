@@ -50,6 +50,11 @@ const (
 	installerXScriptTimeout = 2 * time.Minute
 )
 
+// RecoverInstallerOffline is the bridge action that archives overlays before stock recovery.
+const RecoverInstallerOffline = "recover-installer-offline"
+
+var installerXOverlayFiles = [...]string{bridgeMarkerName, "system.img.qcow2", "vendor.img.qcow2"}
+
 // installerXPermissionsXML is the exact API 34 privileged-permission allowlist verified on Android 14 with
 // ro.control_privapp_permissions=enforce (READ_INSTALLED_SESSION_PATHS and MANAGE_APP_OPS_MODES are signature|installer
 // permissions granted automatically once this package is the sole system installer).
@@ -284,12 +289,65 @@ func (m *Manager) installerXPending(i int) bool {
 }
 
 func (m *Manager) installerXStockRecoveryReady(i int) bool {
-	for _, name := range []string{bridgeMarkerName, "system.img.qcow2", "vendor.img.qcow2"} {
+	for _, name := range installerXOverlayFiles {
 		if _, err := os.Lstat(filepath.Join(avd.Dir(m.Root, i), name)); !errors.Is(err, fs.ErrNotExist) {
 			return false
 		}
 	}
 	return true
+}
+
+// archiveInstallerXOverlays runs with the bridge lock held. The pending marker stays in place across
+// every move and through the stock boot, so an interruption can be retried without booting a partial archive.
+func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string, error) {
+	for _, kind := range []string{"start", "stop", "create"} {
+		lock, ok, err := m.tryOperationLock(i, kind)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", errs.WithDetails(errs.Newf(errs.Busy, "实例 %d 有操作正在进行，请等结束后重试", i),
+				map[string]string{errs.Reason: "locked", errs.Lock: kind})
+		}
+		defer lock.Unlock()
+	}
+	if err := ctxErr(ctx); err != nil {
+		return "", err
+	}
+	if _, running, err := bridgeFindQemu(m, i); err != nil {
+		return "", err
+	} else if running {
+		return "", installerXRecoveryError(i, "true", errInstallerXUnsafe).WithAdvice(installerXOfflineAfterStop(i))
+	}
+	dir := avd.Dir(m.Root, i)
+	var files []string
+	for _, name := range installerXOverlayFiles {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() {
+			return "", errs.Wrap(errs.NotReady, err, fmt.Sprintf("无法备份系统覆盖层文件 %s", name))
+		}
+		files = append(files, name)
+	}
+	if len(files) == 0 {
+		return "", nil
+	}
+	backup, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+"-installerx-backup-")
+	if err != nil {
+		return "", errs.Wrap(errs.Internal, err, "无法创建应用安装器的覆盖层备份目录")
+	}
+	for _, name := range files {
+		if err := host.MoveFileReplaceThrough(filepath.Join(dir, name), filepath.Join(backup, name)); err != nil {
+			return backup, errs.Wrap(errs.Internal, err, fmt.Sprintf("无法备份系统覆盖层文件 %s", name))
+		}
+	}
+	return backup, nil
+}
+
+func installerXOfflineAfterStop(i int) string {
+	return fmt.Sprintf("用 modavd stop %d 关机，再运行 modavd bridge %d recover-installer-offline 备份旧覆盖层并从原版系统恢复", i, i)
 }
 
 // beginInstallerX records the boot that can repair the mounted overlay and hides the writable-system marker from
@@ -352,7 +410,7 @@ func installerXRecoveryError(i int, running string, cause error) *errs.Error {
 	case "true":
 		err.WithAdvice(fmt.Sprintf("保持实例运行，执行 modavd bridge %d recover-installer 恢复应用安装器", i))
 	case "false":
-		err.WithAdvice(fmt.Sprintf("实例已关机，按文档备份系统覆盖层后，执行 modavd bridge %d recover-installer", i))
+		err.WithAdvice(fmt.Sprintf("实例已关机，运行 modavd bridge %d recover-installer-offline 备份旧覆盖层并从原版系统恢复", i))
 	default:
 		err.WithAdvice(fmt.Sprintf("如果实例仍在运行，执行 modavd bridge %d recover-installer；如果已关机，请按文档恢复系统覆盖层", i))
 	}
@@ -486,11 +544,37 @@ func (m *Manager) recoverGuestInstaller(ctx context.Context, i int, res *BridgeR
 		return nil, errs.New(errs.NotReady, "保留原版应用安装器需要先正常关机并备份旧系统覆盖层")
 	}
 	pending := m.installerXPending(i)
+	if res.Action == RecoverInstallerOffline {
+		if !pending {
+			res.ExitCode = 0
+			res.Message = "没有待恢复的应用安装器部署"
+			return res, nil
+		}
+		if running {
+			return nil, installerXRecoveryError(i, "true", errInstallerXUnsafe).WithAdvice(installerXOfflineAfterStop(i))
+		}
+		var err error
+		res.OverlayBackupDir, err = m.archiveInstallerXOverlays(ctx, i)
+		if err == nil {
+			_, err = m.recoverInstallerFromStock(ctx, i, res)
+		}
+		if err != nil {
+			if res.OverlayBackupDir != "" {
+				err = errs.WithDetail(err, errs.InstallerOverlayBackupDir, res.OverlayBackupDir)
+			}
+			return nil, err
+		}
+		return res, nil
+	}
 	if !running && (!m.installerXStockRecoveryReady(i) || m.lockHeld(i, "create")) {
 		if keepStock {
 			return nil, errs.New(errs.NotReady, "保留原版应用安装器需要先正常关机并备份旧系统覆盖层")
 		}
-		return nil, installerXRecoveryError(i, "false", errInstallerXUnsafe)
+		err := installerXRecoveryError(i, "false", errInstallerXUnsafe)
+		if !pending {
+			err.WithAdvice(installerXManualRecovery(i))
+		}
+		return nil, err
 	}
 	if !running {
 		if !pending {
@@ -508,14 +592,18 @@ func (m *Manager) recoverGuestInstaller(ctx context.Context, i int, res *BridgeR
 
 	_, bootID, _ := m.guestBoot(ctx, i, true)
 	if !isUUID(bootID) {
+		if !pending {
+			return nil, installerXRecoveryError(i, "true", errInstallerXUnsafe).
+				WithAdvice(fmt.Sprintf("读不到客体开机编号。如果客体仍无响应，请先关机。%s", installerXManualRecovery(i)))
+		}
 		return nil, installerXRecoveryError(i, "true", errInstallerXUnsafe).
-			WithAdvice("读不到客体开机编号，请确认实例仍可通过 adb 访问后再恢复")
+			WithAdvice(fmt.Sprintf("读不到客体开机编号。如果 adb 恢复连接，可重试原地恢复。如果客体仍无响应，%s", installerXOfflineAfterStop(i)))
 	}
 	if pending {
 		saved, err := os.ReadFile(m.installerXPendingPath(i))
 		if err != nil || string(saved) != bootID {
 			return nil, installerXRecoveryError(i, "true", errInstallerXUnsafe).
-				WithAdvice("当前客体与部署时的开机不同，请正常关机后按文档恢复系统覆盖层")
+				WithAdvice(fmt.Sprintf("当前客体与部署时的开机不同。%s", installerXOfflineAfterStop(i)))
 		}
 		// The process may have stopped after recording this boot, before it hid the writable-system marker.
 		if err := m.parkInstallerXMarker(i); err != nil {
@@ -535,6 +623,10 @@ func (m *Manager) recoverGuestInstaller(ctx context.Context, i int, res *BridgeR
 	res.Message = "应用安装器状态已验证，可以正常关机和开机"
 	res.Installed = bridgeGuest(m, ctx, i) == bridgeProp
 	return res, nil
+}
+
+func installerXManualRecovery(i int) string {
+	return fmt.Sprintf("实例关机后，按文档备份系统覆盖层，再运行 modavd bridge %d recover-installer", i)
 }
 
 func (m *Manager) recoverInstallerFromStock(ctx context.Context, i int, res *BridgeResult) (*BridgeResult, error) {

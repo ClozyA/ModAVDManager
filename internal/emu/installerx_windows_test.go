@@ -5,6 +5,7 @@ package emu
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"modavd/internal/errs"
 	"modavd/internal/guest"
+	"modavd/internal/host"
 	"modavd/internal/testutil"
 )
 
@@ -253,15 +255,93 @@ func TestInstallerXOnlineRecoveryRefusesDifferentBoot(t *testing.T) {
 	}
 	saved := guestBootRead
 	t.Cleanup(func() { guestBootRead = saved })
-	guestBootRead = func(int, bool) (bool, string, bool) {
-		return true, "148cae1f-a856-4ddc-b5ff-f5bb5f456276", false
+	for bootID, message := range map[string]string{
+		"148cae1f-a856-4ddc-b5ff-f5bb5f456276": "与部署时的开机不同",
+		"":                                     "读不到客体开机编号",
+	} {
+		guestBootRead = func(int, bool) (bool, string, bool) { return bootID != "", bootID, false }
+		_, err := m.recoverGuestInstaller(context.Background(), i, &BridgeResult{Index: i}, true)
+		if !installerXNeedsRecovery(err) || !strings.Contains(err.Error(), message) ||
+			!strings.Contains(err.Error(), fmt.Sprintf("modavd stop %d", i)) || !strings.Contains(err.Error(), RecoverInstallerOffline) {
+			t.Fatalf("online recovery with boot ID %q: %v", bootID, err)
+		}
+		if regularFile(bridgeMarker(m.Root, i)) || !m.installerXPending(i) {
+			t.Fatal("unsafe writable-system marker was restored without the original boot")
+		}
 	}
-	_, err := m.recoverGuestInstaller(context.Background(), i, &BridgeResult{Index: i}, true)
-	if !installerXNeedsRecovery(err) || !strings.Contains(err.Error(), "与部署时的开机不同") {
-		t.Fatalf("online recovery on another boot: %v", err)
+}
+
+func TestInstallerXOfflineRecoveryArchivesOnlyPendingOfflineOverlays(t *testing.T) {
+	m, i := opsTestInstance(t)
+	dir := filepath.Dir(m.installerXPendingPath(i))
+	overlays := []string{bridgeMarkerName, "system.img.qcow2", "vendor.img.qcow2"}
+	for _, name := range append(overlays, "userdata-qemu.img") {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if regularFile(bridgeMarker(m.Root, i)) || !m.installerXPending(i) {
-		t.Fatal("unsafe writable-system marker was restored after another boot")
+	check := func(dir, name string) {
+		t.Helper()
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != name {
+			t.Fatalf("%s in %s: got %q, %v", name, dir, got, err)
+		}
+	}
+	ctx := context.Background()
+	savedFind, savedStart := bridgeFindQemu, bridgeStart
+	t.Cleanup(func() { bridgeFindQemu, bridgeStart = savedFind, savedStart })
+	running := false
+	scans := 0
+	bridgeFindQemu = func(*Manager, int) (host.Process, bool, error) {
+		scans++
+		return host.Process{}, running && scans == 2, nil
+	}
+	starts := 0
+	bridgeStart = func(_ *Manager, _ context.Context, _ int, opt StartOptions) (*StartResult, error) {
+		starts++
+		if !opt.NoBridge || !opt.installerXStockRecovery || !m.installerXStockRecoveryReady(i) || !m.installerXPending(i) {
+			t.Fatalf("unsafe stock boot: %+v", opt)
+		}
+		return nil, errs.New(errs.Timeout, "boot timed out")
+	}
+	if _, err := m.Bridge(ctx, i, RecoverInstallerOffline); err != nil || starts != 0 {
+		t.Fatalf("non-pending recovery started: starts=%d err=%v", starts, err)
+	}
+	if err := m.beginInstallerX(i, ""); err != nil {
+		t.Fatal(err)
+	}
+	running, scans = true, 0 // QEMU appears between the bridge's first probe and the check under lifecycle locks.
+	_, err := m.Bridge(ctx, i, RecoverInstallerOffline)
+	if !installerXNeedsRecovery(err) || errs.DetailsOf(err)[errs.QemuRunning] != "true" || starts != 0 {
+		t.Fatalf("running recovery started: starts=%d err=%v", starts, err)
+	}
+	for _, name := range overlays {
+		check(dir, name)
+	}
+	running = false
+	lock, ok, err := m.tryOperationLock(i, "start")
+	if err != nil || !ok {
+		t.Fatalf("lock start: %t, %v", ok, err)
+	}
+	_, err = m.Bridge(ctx, i, RecoverInstallerOffline)
+	lock.Unlock()
+	if errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)[errs.Lock] != "start" || starts != 0 {
+		t.Fatalf("archive during a concurrent start: starts=%d err=%v", starts, err)
+	}
+	for _, name := range overlays {
+		check(dir, name)
+	}
+	_, err = m.Bridge(ctx, i, RecoverInstallerOffline)
+	backup := errs.DetailsOf(err)[errs.InstallerOverlayBackupDir]
+	if !installerXNeedsRecovery(err) || backup == "" || filepath.Dir(backup) != filepath.Dir(dir) || starts != 1 {
+		t.Fatalf("offline recovery: starts=%d backup=%q err=%v", starts, backup, err)
+	}
+	for _, name := range overlays {
+		check(backup, name)
+	}
+	check(dir, "userdata-qemu.img")
+	_, err = m.Bridge(ctx, i, RecoverInstallerOffline)
+	if !installerXNeedsRecovery(err) || starts != 2 || errs.DetailsOf(err)[errs.InstallerOverlayBackupDir] != "" {
+		t.Fatalf("retry after archive: starts=%d err=%v", starts, err)
 	}
 }
 
