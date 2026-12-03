@@ -44,14 +44,13 @@ const (
 	installerXGuestDir      = "/data/local/tmp/modavd-installerx"
 	installerXPendingName   = "modavd-installerx-pending"
 	installerXParkedMarker  = "modavd-installerx-writable-system"
+	installerXBackupDir     = "modavd-installerx-backups"
+	installerXBackupRef     = "pending"
 	installerXApkTarget     = "/system/priv-app/InstallerXRevived/InstallerXRevived.apk"
 	installerXXmlTarget     = "/system/etc/permissions/privapp-permissions-com.rosan.installer.x.revived.xml"
 	installerXPushTimeout   = 2 * time.Minute
 	installerXScriptTimeout = 2 * time.Minute
 )
-
-// RecoverInstallerOffline is the bridge action that archives overlays before stock recovery.
-const RecoverInstallerOffline = "recover-installer-offline"
 
 var installerXOverlayFiles = [...]string{bridgeMarkerName, "system.img.qcow2", "vendor.img.qcow2"}
 
@@ -297,10 +296,28 @@ func (m *Manager) installerXStockRecoveryReady(i int) bool {
 	return true
 }
 
+func (m *Manager) installerXBackupRefPath(i int) string {
+	return filepath.Join(avd.Dir(m.Root, i), installerXBackupDir, installerXBackupRef)
+}
+
+// rememberInstallerXBackup commits the selected directory name before any overlay is moved.
+func rememberInstallerXBackup(ref, id string) error {
+	f, err := os.CreateTemp(filepath.Dir(ref), ".pending-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.WriteString(id)
+	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return host.MoveFileReplaceThrough(f.Name(), ref)
+}
+
 // archiveInstallerXOverlays runs with the bridge lock held. The pending marker stays in place across
 // every move and through the stock boot, so an interruption can be retried without booting a partial archive.
 func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string, error) {
-	for _, kind := range []string{"start", "stop", "create"} {
+	for _, kind := range []string{bridgeTaskLock, "start", "stop", "create"} {
 		lock, ok, err := m.tryOperationLock(i, kind)
 		if err != nil {
 			return "", err
@@ -320,6 +337,22 @@ func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string,
 		return "", installerXRecoveryError(i, "true", errInstallerXUnsafe).WithAdvice(installerXOfflineAfterStop(i))
 	}
 	dir := avd.Dir(m.Root, i)
+	ref := m.installerXBackupRefPath(i)
+	backupRoot := filepath.Dir(ref)
+	backupRootInfo, err := os.Lstat(backupRoot)
+	if !errors.Is(err, fs.ErrNotExist) && (err != nil || !backupRootInfo.IsDir()) {
+		return "", errs.Wrap(errs.NotReady, err, "应用安装器的覆盖层备份目录不可用")
+	}
+	var backup string
+	if saved, err := os.ReadFile(ref); err == nil {
+		id := string(saved)
+		if len(id) < 8 || len(id) > 32 || strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789") != "" {
+			return "", errs.New(errs.NotReady, "应用安装器的覆盖层备份记录无效")
+		}
+		backup = filepath.Join(backupRoot, id)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", errs.Wrap(errs.NotReady, err, "无法读取应用安装器的覆盖层备份记录")
+	}
 	var files []string
 	for _, name := range installerXOverlayFiles {
 		info, err := os.Lstat(filepath.Join(dir, name))
@@ -327,19 +360,52 @@ func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string,
 			continue
 		}
 		if err != nil || !info.Mode().IsRegular() {
-			return "", errs.Wrap(errs.NotReady, err, fmt.Sprintf("无法备份系统覆盖层文件 %s", name))
+			return backup, errs.Wrap(errs.NotReady, err, fmt.Sprintf("无法备份系统覆盖层文件 %s", name))
 		}
 		files = append(files, name)
 	}
 	if len(files) == 0 {
-		return "", nil
+		if backup == "" {
+			return "", nil
+		}
+		info, err := os.Lstat(backup)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil || !info.IsDir() {
+			return "", errs.Wrap(errs.NotReady, err, "应用安装器的覆盖层备份目录不可用")
+		}
+		return backup, nil
 	}
-	backup, err := os.MkdirTemp(filepath.Dir(dir), filepath.Base(dir)+"-installerx-backup-")
-	if err != nil {
-		return "", errs.Wrap(errs.Internal, err, "无法创建应用安装器的覆盖层备份目录")
+	if backup == "" {
+		if backupRootInfo == nil {
+			if err := os.Mkdir(backupRoot, 0o700); err != nil {
+				return "", errs.Wrap(errs.Internal, err, "无法创建应用安装器的覆盖层备份目录")
+			}
+		}
+		id := newRound()
+		if err := rememberInstallerXBackup(ref, id); err != nil {
+			return "", errs.Wrap(errs.Internal, err, "无法记录应用安装器的覆盖层备份目录")
+		}
+		backup = filepath.Join(backupRoot, id)
+	}
+	info, err := os.Lstat(backup)
+	if errors.Is(err, fs.ErrNotExist) {
+		if err := os.Mkdir(backup, 0o700); err != nil {
+			return "", errs.Wrap(errs.Internal, err, "无法创建应用安装器的覆盖层备份目录")
+		}
+	} else if err != nil || !info.IsDir() {
+		return "", errs.Wrap(errs.NotReady, err, "应用安装器的覆盖层备份目录不可用")
 	}
 	for _, name := range files {
-		if err := host.MoveFileReplaceThrough(filepath.Join(dir, name), filepath.Join(backup, name)); err != nil {
+		dst := filepath.Join(backup, name)
+		if _, err := os.Lstat(dst); !errors.Is(err, fs.ErrNotExist) {
+			return backup, errs.Wrap(errs.NotReady, err, fmt.Sprintf("覆盖层备份目标不可用 %s", dst))
+		}
+		if err := host.MoveFileReplaceThrough(filepath.Join(dir, name), dst); err != nil {
+			if os.Remove(backup) == nil { // Remove only when no overlay has been moved yet.
+				backup = ""
+			}
 			return backup, errs.Wrap(errs.Internal, err, fmt.Sprintf("无法备份系统覆盖层文件 %s", name))
 		}
 	}
@@ -347,7 +413,7 @@ func (m *Manager) archiveInstallerXOverlays(ctx context.Context, i int) (string,
 }
 
 func installerXOfflineAfterStop(i int) string {
-	return fmt.Sprintf("用 modavd stop %d 关机，再运行 modavd bridge %d recover-installer-offline 备份旧覆盖层并从原版系统恢复", i, i)
+	return fmt.Sprintf("用 modavd stop %d 关机，再运行 modavd bridge %d recover-installer 备份旧覆盖层并从原版系统恢复", i, i)
 }
 
 // beginInstallerX records the boot that can repair the mounted overlay and hides the writable-system marker from
@@ -355,6 +421,9 @@ func installerXOfflineAfterStop(i int) string {
 func (m *Manager) beginInstallerX(i int, bootID string) error {
 	if m.installerXPending(i) {
 		return errInstallerXUnsafe
+	}
+	if err := os.Remove(m.installerXBackupRefPath(i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	p := m.installerXPendingPath(i)
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -397,6 +466,10 @@ func (m *Manager) finishInstallerX(i int, restoreWritable bool) error {
 	if err := os.Remove(m.installerXPendingPath(i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return errors.Join(errInstallerXUnsafe, err)
 	}
+	// The stock boot was verified and the guard is clear. A stale reference is also removed by beginInstallerX.
+	if !restoreWritable {
+		os.Remove(m.installerXBackupRefPath(i))
+	}
 	return nil
 }
 
@@ -410,9 +483,9 @@ func installerXRecoveryError(i int, running string, cause error) *errs.Error {
 	case "true":
 		err.WithAdvice(fmt.Sprintf("保持实例运行，执行 modavd bridge %d recover-installer 恢复应用安装器", i))
 	case "false":
-		err.WithAdvice(fmt.Sprintf("实例已关机，运行 modavd bridge %d recover-installer-offline 备份旧覆盖层并从原版系统恢复", i))
+		err.WithAdvice(fmt.Sprintf("实例已关机，运行 modavd bridge %d recover-installer 备份旧覆盖层并从原版系统恢复", i))
 	default:
-		err.WithAdvice(fmt.Sprintf("如果实例仍在运行，执行 modavd bridge %d recover-installer；如果已关机，请按文档恢复系统覆盖层", i))
+		err.WithAdvice(fmt.Sprintf("执行 modavd bridge %d recover-installer，命令会根据实例的开机状态选择恢复方式", i))
 	}
 	return errs.WithDetails(err, map[string]string{errs.Reason: installerXUnsafeReason, errs.QemuRunning: running})
 }
@@ -536,23 +609,14 @@ func (m *Manager) finishInstallerXAttempt(i int, res adb.Result, check func() ad
 	}
 }
 
-// recoverGuestInstaller runs under the bridge lock. A running guest is repaired in place; an offline guest can
-// resume from stock only after the operator has archived both writable overlays and their boot marker.
+// recoverGuestInstaller runs under the bridge lock. A pending offline guest boots stock after its overlays are saved.
 func (m *Manager) recoverGuestInstaller(ctx context.Context, i int, res *BridgeResult, running bool) (*BridgeResult, error) {
 	keepStock := res.Action == keepStockInstallerAction
 	if keepStock && running {
 		return nil, errs.New(errs.NotReady, "保留原版应用安装器需要先正常关机并备份旧系统覆盖层")
 	}
 	pending := m.installerXPending(i)
-	if res.Action == RecoverInstallerOffline {
-		if !pending {
-			res.ExitCode = 0
-			res.Message = "没有待恢复的应用安装器部署"
-			return res, nil
-		}
-		if running {
-			return nil, installerXRecoveryError(i, "true", errInstallerXUnsafe).WithAdvice(installerXOfflineAfterStop(i))
-		}
+	if !running && pending && !keepStock {
 		var err error
 		res.OverlayBackupDir, err = m.archiveInstallerXOverlays(ctx, i)
 		if err == nil {
@@ -674,6 +738,9 @@ func (m *Manager) recoverInstallerFromStock(ctx context.Context, i int, res *Bri
 	res.Message = "已验证原版应用安装器，下次开机可重新部署执行桥和应用安装器"
 	if m.keepsStockInstaller(i) {
 		res.Message = "已验证并保留原版应用安装器，下次开机仍可重新部署执行桥"
+	}
+	if res.OverlayBackupDir != "" {
+		res.Message = fmt.Sprintf("%s。确认原版安装器和 Google Play 商店等功能正常后，可以删除备份目录", res.Message)
 	}
 	return res, nil
 }

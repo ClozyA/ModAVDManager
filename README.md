@@ -69,7 +69,7 @@ modavd [--root <目录>] [--json] [--quiet] [--verbose] <命令> [参数]
 | `clone <i> [--title T]` | 把已关机的实例整份复制成一台新实例（游戏、登录状态、设置都带上）：新实例用最小的空闲编号和它的端口，其余设置照源实例；数据盘整份复制，两台互不影响，可用空间不够时报错（`precheck_failed`）、什么都不复制；失败或取消时复制到一半的会删掉。两台的安卓设备标识（Android ID、GSF ID）相同 |
 | `start <i> [--window \| --headless] [--timeout 300] [--no-bridge] [--launch 包名[/Activity]]` | 开机（默认无头，`--window` 带窗口），等开完并做完开机后的设置，返回前确认 `/sdcard` 能写进文件（一般这时早已就绪；最多再等 60 秒，到点只警告）；实例正在关机时（比如刚点了模拟器窗口的 ×）先等它关完（最多 30 秒）再开机；实例还没有执行桥时接着装上，`--no-bridge` 这次不装；装桥要冷启动一两次，带 `--window` 时这几次准备用的开机都无头，装好后正常关机，最后一次才带窗口开机（实例还没有开机标记、一定要装桥时，第一次开机就无头；有标记的要开起来才知道装没装，第一次照样带窗口）。运行中不换方式：实例已经在运行时，给了 `--window` / `--headless` 而它不是这种方式，就报错（退出码 5），不接管也不重启，要换先 `stop` 再 `start`；两个都不给就照原样接管。`--launch` 在上面都做完以后打开一个应用（桌面快捷方式、脚本里「开机并直接进游戏」用）：只给包名就打开它的桌面启动入口（`cmd package resolve-activity` 解出），给了 `包名/Activity`（`.Main` 或完整类名）就直接打开那个，然后等它到前台（最多 30 秒）；实例已经开着就直接打开。包名和 Activity 开机前先检查，只许字母、数字、下划线和点（不支持带 `$` 的内部类），不合格报 `invalid_argument`、不开机。没装这个应用不算开机失败，实例照常开着：`--json` 的 `data.app` 是 `{package, component, ok, seconds, code, message, advice}`，`ok:false` 时 `code` 是 `app_not_installed`（退出码 3）、`app_launch_failed`（没有桌面启动入口或 `am start` 报错，退出码 7）、`timeout`（30 秒没到前台，退出码 6），信封里的 `ok` 仍是 `true`。MCP `start_instance` 有同名可选参数 `launch`，结果里同样有 `app`（不算工具错误） |
 | `stop <i> [--force] [--cancel-create]`、`stop --all [--force]` | 关机：前台开着应用时先按 HOME，等 2 秒让它保存；再 sync，让安卓正常关机（前台应用先收到暂停、停止），不成再 sync + kill；`--force` 是 sync + 强杀。新建中默认拒绝，`--cancel-create` 显式取消；`--all` 也关闭新建中的实例，结果标记 `interrupted_create: true`；结果的 `adb_state` 写明关机前私有 adb server 上这台实例的状态（`device`、`registered`、`recovered`、`offline`、`unknown`、`not_found`、`server_down`），走了 `sync_kill`、`console_kill` 时可以看它 |
-| `bridge <i> install\|uninstall\|verify\|recover-installer\|recover-installer-offline` | 装、卸、检查 arm64 执行桥，或恢复应用安装器（见下） |
+| `bridge <i> install\|uninstall\|verify\|recover-installer` | 装、卸、检查 arm64 执行桥，或恢复应用安装器（见下） |
 | `playstore <i> install\|uninstall\|status` | 给实例补全、移除、查看 Google Play 商店（见下） |
 | `gles32 <i> on\|off\|status` | 实验功能：让实例报告 GLES 3.2（见下） |
 | `disk <i> trim` | 磁盘回收：在开着的实例里对数据盘触发一次 FITRIM；成功只表示触发请求已返回，不等待或确认客体回收完成；模拟器太旧、不支持回收时返回不支持（退出码 4） |
@@ -120,10 +120,11 @@ Apple Silicon macOS 使用 SDK 中原生的 `qemu-img`。磁盘占用按宿主�
 
 - 新建时用 `modavd create --stock-installer` 保留原版应用安装器。这个选项会随实例保存，仍可正常安装执行桥。
 - 报错带 `error.details.reason=installer_unsafe` 时，实例还在运行就先保持运行，执行 `modavd bridge <i> recover-installer`。命令会尝试原地恢复，保留执行桥和系统覆盖层里的其他内容。新建失败的实例在恢复成功后可以用 `modavd create --resume <i>` 重试。
-- 部署期间会暂存可写系统开机标记，防止按默认参数直接启动模拟器时挂上尚未验证的覆盖层。原地恢复要用部署时的同一次客体开机。如果客体已重启或仍无法通过 ADB 访问，用 `modavd stop <i>` 关机，再运行 `modavd bridge <i> recover-installer-offline`。
-- 离线恢复仅处理待恢复的实例。它把现有的 `system.img.qcow2`、`vendor.img.qcow2` 和 `modavd-writable-system` 移到 `avd\mas_<i>.avd-installerx-backup-*`，保留用户数据盘。命令会开一次原版系统确认安装器状态，再正常关机。如果恢复中断，确认实例关机后重试，保留此前的备份目录。如果已经手动备份这三个文件，也可以在关机状态下运行 `modavd bridge <i> recover-installer`。
+- 部署期间会暂存可写系统开机标记，防止按默认参数直接启动模拟器时挂上尚未验证的覆盖层。原地恢复要用部署时的同一次客体开机。如果客体已重启或仍无法通过 ADB 访问，用 `modavd stop <i>` 关机，再运行同一个 `recover-installer` 命令。
+- 待恢复的实例已关机时，`recover-installer` 会把现有的 `system.img.qcow2`、`vendor.img.qcow2` 和 `modavd-writable-system` 移到该实例的 `modavd-installerx-backups` 下，保留用户数据盘。命令会开一次原版系统确认安装器状态，再正常关机。中断后，确认实例关机再重试，命令会继续使用这次的备份目录。
 - 从原版系统恢复后，下一次开机可重新部署执行桥和应用安装器。归档的 system / vendor 覆盖层包含之前的系统改动，例如 Google Play 商店和 GLES 3.2。恢复开机后重新检查这些功能，必要时重新安装或设置。
-- 已有实例需要长期保留原版安装器时，先关机并手动把上述三个文件移到备份目录，再运行 `modavd bridge <i> keep-stock-installer`。验证原版系统并正常关机后才保存选项。随后开机可以重新部署执行桥，仍保留原版安装器。
+- 确认原版安装器和 Google Play 商店等功能正常后，可以删除命令报告的备份目录。删除实例也会删除它的覆盖层备份。
+- 已有实例需要长期保留原版安装器时，关机并备份旧系统覆盖层后运行 `modavd bridge <i> keep-stock-installer`。验证原版系统并正常关机后才保存选项。随后开机可以重新部署执行桥，仍保留原版安装器。
 
 **Google Play 商店**（`components fetch --play-store`、`components import-playstore`、`playstore`，ModAVD#125）：
 
@@ -175,6 +176,7 @@ Apple Silicon macOS 的下载与导入使用 Android 15 Google Play `arm64-v8a` 
   - `start` 的开机等待或开机后设置失败时带 `instance_status`、`qemu_running`。前者使用已知状态（如 `offline`、`starting`、`create_failed`），也可为 `not_found` 或 `unknown`；后者为 `"true"`、`"false"`、`"unknown"`。开机等待没完成时知道是 `starting`；后续设置可能重启安卓，无法确定就报 `unknown`。进程观察与是否收集客体现场共用一次快照，发生在最多 30 秒的现场收集之前；不保证调用方读到时状态未变。
   - `create` 失败时另带 `instance_exists`（`"true"` / `"false"` / `"unknown"`），并在清理结束后填 `instance_status`、`qemu_running`，覆盖内部 `start` 过时的状态。`instance_exists` 只表示该编号当前存在实例文件或元数据，包括不完整残留和原本已存在的实例，**不表示属于这次创建**；已有实例、并发创建、参数错误时也按此定义，不能只凭它自动删除。未选定编号或读不到事实时用 `unknown`。初始化失败的状态是 `create_failed`；另一个创建者还持锁时不打扰它，状态可能是 `unknown`。
   - `boot_diag_dir` 是开机超时、开机后设置失败等情况下客体现场存放的目录，错误包装和创建清理不会丢掉此字段。
+  - `overlay_backup_dir` 是应用安装器离线恢复在出错前保存系统覆盖层的目录。成功时，`bridge <i> recover-installer --json` 有备份也会在结果中给出同名字段。
   - 开机失败、模拟器还在时，`start` 和 `create`（包括 MCP 和管理器发起的）在返回前把客体的 `logcat -d -b all`、`dmesg`、`getprop`、`ps -A`、`/proc/meminfo`、`dumpsys activity processes` 前 300 行存进 `logs\mas_<i>-<时间>-bootfail\`，各项是否收到写在同目录的 `summary.txt` 里。
   - 每项单独限时，一共最多 30 秒；超时或出错时，已经读到的部分也留着。
   - 取消（Ctrl+C、MCP 取消）、开机中途被关机、模拟器已经不在时不收。

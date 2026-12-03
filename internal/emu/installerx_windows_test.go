@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"modavd/internal/errs"
@@ -262,7 +263,7 @@ func TestInstallerXOnlineRecoveryRefusesDifferentBoot(t *testing.T) {
 		guestBootRead = func(int, bool) (bool, string, bool) { return bootID != "", bootID, false }
 		_, err := m.recoverGuestInstaller(context.Background(), i, &BridgeResult{Index: i}, true)
 		if !installerXNeedsRecovery(err) || !strings.Contains(err.Error(), message) ||
-			!strings.Contains(err.Error(), fmt.Sprintf("modavd stop %d", i)) || !strings.Contains(err.Error(), RecoverInstallerOffline) {
+			!strings.Contains(err.Error(), fmt.Sprintf("modavd stop %d", i)) || !strings.Contains(err.Error(), "recover-installer") {
 			t.Fatalf("online recovery with boot ID %q: %v", bootID, err)
 		}
 		if regularFile(bridgeMarker(m.Root, i)) || !m.installerXPending(i) {
@@ -303,14 +304,14 @@ func TestInstallerXOfflineRecoveryArchivesOnlyPendingOfflineOverlays(t *testing.
 		}
 		return nil, errs.New(errs.Timeout, "boot timed out")
 	}
-	if _, err := m.Bridge(ctx, i, RecoverInstallerOffline); err != nil || starts != 0 {
+	if _, err := m.Bridge(ctx, i, "recover-installer"); !installerXNeedsRecovery(err) || starts != 0 {
 		t.Fatalf("non-pending recovery started: starts=%d err=%v", starts, err)
 	}
 	if err := m.beginInstallerX(i, ""); err != nil {
 		t.Fatal(err)
 	}
 	running, scans = true, 0 // QEMU appears between the bridge's first probe and the check under lifecycle locks.
-	_, err := m.Bridge(ctx, i, RecoverInstallerOffline)
+	_, err := m.Bridge(ctx, i, "recover-installer")
 	if !installerXNeedsRecovery(err) || errs.DetailsOf(err)[errs.QemuRunning] != "true" || starts != 0 {
 		t.Fatalf("running recovery started: starts=%d err=%v", starts, err)
 	}
@@ -318,30 +319,70 @@ func TestInstallerXOfflineRecoveryArchivesOnlyPendingOfflineOverlays(t *testing.
 		check(dir, name)
 	}
 	running = false
-	lock, ok, err := m.tryOperationLock(i, "start")
-	if err != nil || !ok {
-		t.Fatalf("lock start: %t, %v", ok, err)
-	}
-	_, err = m.Bridge(ctx, i, RecoverInstallerOffline)
-	lock.Unlock()
-	if errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)[errs.Lock] != "start" || starts != 0 {
-		t.Fatalf("archive during a concurrent start: starts=%d err=%v", starts, err)
+	for _, kind := range []string{bridgeTaskLock, "start"} {
+		lock, ok, err := m.tryOperationLock(i, kind)
+		if err != nil || !ok {
+			t.Fatalf("lock %s: %t, %v", kind, ok, err)
+		}
+		_, err = m.Bridge(ctx, i, "recover-installer")
+		lock.Unlock()
+		if errs.CodeOf(err) != errs.Busy || errs.DetailsOf(err)[errs.Lock] != kind || starts != 0 {
+			t.Fatalf("archive during %s: starts=%d err=%v", kind, starts, err)
+		}
 	}
 	for _, name := range overlays {
 		check(dir, name)
 	}
-	_, err = m.Bridge(ctx, i, RecoverInstallerOffline)
+	holdOverlay := func(name string) error {
+		t.Helper()
+		path, err := syscall.UTF16PtrFromString(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		handle, err := syscall.CreateFile(path, syscall.GENERIC_READ, syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE,
+			nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer syscall.CloseHandle(handle)
+		_, err = m.Bridge(ctx, i, "recover-installer")
+		return err
+	}
+	if err := holdOverlay(bridgeMarkerName); err == nil || errs.DetailsOf(err)[errs.InstallerOverlayBackupDir] != "" || starts != 0 {
+		t.Fatalf("first move failure: starts=%d err=%v", starts, err)
+	}
+	ref := m.installerXBackupRefPath(i)
+	id, err := os.ReadFile(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBackup := filepath.Join(dir, installerXBackupDir, string(id))
+	if _, err := os.Lstat(wantBackup); !os.IsNotExist(err) {
+		t.Fatalf("empty backup after first move failure: %v", err)
+	}
+	if err := holdOverlay("vendor.img.qcow2"); errs.DetailsOf(err)[errs.InstallerOverlayBackupDir] != wantBackup || starts != 0 {
+		t.Fatalf("partial move failure: starts=%d err=%v", starts, err)
+	}
+	check(wantBackup, "system.img.qcow2")
+	check(dir, "vendor.img.qcow2")
+	_, err = m.Bridge(ctx, i, "recover-installer")
 	backup := errs.DetailsOf(err)[errs.InstallerOverlayBackupDir]
-	if !installerXNeedsRecovery(err) || backup == "" || filepath.Dir(backup) != filepath.Dir(dir) || starts != 1 {
+	if !installerXNeedsRecovery(err) || backup != wantBackup || starts != 1 {
 		t.Fatalf("offline recovery: starts=%d backup=%q err=%v", starts, backup, err)
 	}
 	for _, name := range overlays {
 		check(backup, name)
 	}
 	check(dir, "userdata-qemu.img")
-	_, err = m.Bridge(ctx, i, RecoverInstallerOffline)
-	if !installerXNeedsRecovery(err) || starts != 2 || errs.DetailsOf(err)[errs.InstallerOverlayBackupDir] != "" {
+	_, err = m.Bridge(ctx, i, "recover-installer")
+	if !installerXNeedsRecovery(err) || starts != 2 || errs.DetailsOf(err)[errs.InstallerOverlayBackupDir] != backup {
 		t.Fatalf("retry after archive: starts=%d err=%v", starts, err)
+	}
+	if _, err := m.Delete(ctx, i); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(backup); !os.IsNotExist(err) {
+		t.Fatalf("delete left instance backup behind: %v", err)
 	}
 }
 
