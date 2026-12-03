@@ -10,7 +10,9 @@ import ShimmerButton from '../../components/inspira/ShimmerButton.vue'
 import type { FeatureAction, FeatureKind } from '../../components/shared/InstanceFeatureModal.vue'
 import OptionalComponentsList from '../../components/shared/OptionalComponentsList.vue'
 import ScreenPreview from '../../components/shared/ScreenPreview.vue'
+import WindowControls from '../../components/shared/WindowControls.vue'
 import type { ActiveView, DiagnosticItem, Instance, InstanceStatus, ModAVDStore, StatusFilter } from '../../data/store'
+import { onTitlebarDblClick, startWindowDrag } from '../../utils/windowHost'
 
 type BadgeColor = 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'error' | 'neutral'
 
@@ -257,8 +259,12 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
     class="relative min-h-screen pb-28 text-(--ui-text) transition-colors duration-300"
     :class="isDark ? 'liquid-canvas-dark' : 'liquid-canvas-light'"
   >
-    <!-- #367 #369 #381 #382: Floating Liquid Glass Titlebar -->
-    <header class="sticky top-0 z-20 px-6 pt-3.5">
+    <!-- #367 #369 #381 #382: Floating Liquid Glass Titlebar (also serves as frameless window drag bar) -->
+    <header
+      class="sticky top-0 z-20 px-6 pt-3.5 select-none"
+      @mousedown="startWindowDrag"
+      @dblclick="onTitlebarDblClick"
+    >
       <div class="liquid-glass-pill mx-auto flex max-w-7xl items-center justify-between gap-3 rounded-3xl px-4 py-2.5">
         <div class="relative z-10 flex min-w-0 items-center gap-2.5">
           <button
@@ -347,6 +353,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
             class="ml-0.5 rounded-full"
             @click="emit('open-create')"
           />
+          <WindowControls variant="glass" />
         </div>
       </div>
     </header>

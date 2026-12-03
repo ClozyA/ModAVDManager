@@ -11,6 +11,7 @@ import ScreenViewerModal from './components/shared/ScreenViewerModal.vue'
 import { createModAVDStore, type ActiveView, type DesignVariant, type Instance } from './data/store'
 import V1Atelier from './designs/v1/V1Atelier.vue'
 import V1LiquidGlass from './designs/v1/V1LiquidGlass.vue'
+import { initWindowHost, isFramelessHost, isMaximized, startWindowResize, syncHostTheme } from './utils/windowHost'
 
 const params = new URLSearchParams(window.location.search)
 const validDesigns: readonly DesignVariant[] = ['v1', 'v1-glass']
@@ -70,6 +71,7 @@ watchEffect(() => {
   root.dataset.design = design.value
   root.classList.toggle('dark', isDark.value)
   root.classList.toggle('light', !isDark.value)
+  syncHostTheme(isDark.value)
   try {
     if (!params.has('design')) localStorage.setItem('modavd.design', design.value)
     if (!params.has('theme')) localStorage.setItem('modavd.theme', isDark.value ? 'dark' : 'light')
@@ -90,6 +92,8 @@ watchEffect(() => {
 })
 
 onMounted(() => {
+  initWindowHost()
+  syncHostTheme(isDark.value)
   void store.initLiveBackend()
   if (params.has('select')) {
     const idx = Number(params.get('select'))
@@ -137,6 +141,18 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
 
 <template>
   <UApp :toaster="null">
+    <!-- Frameless WebView2 8-way resize hit-strips (hidden when maximized or in standard browser) -->
+    <template v-if="isFramelessHost && !isMaximized">
+      <div class="fixed inset-x-2 top-0 z-50 h-1 cursor-n-resize" @mousedown="startWindowResize('top', $event)" />
+      <div class="fixed inset-x-2 bottom-0 z-50 h-1 cursor-s-resize" @mousedown="startWindowResize('bottom', $event)" />
+      <div class="fixed inset-y-2 left-0 z-50 w-1 cursor-w-resize" @mousedown="startWindowResize('left', $event)" />
+      <div class="fixed inset-y-2 right-0 z-50 w-1 cursor-e-resize" @mousedown="startWindowResize('right', $event)" />
+      <div class="fixed top-0 left-0 z-50 size-2.5 cursor-nw-resize" @mousedown="startWindowResize('top-left', $event)" />
+      <div class="fixed top-0 right-0 z-50 size-2.5 cursor-ne-resize" @mousedown="startWindowResize('top-right', $event)" />
+      <div class="fixed bottom-0 left-0 z-50 size-2.5 cursor-sw-resize" @mousedown="startWindowResize('bottom-left', $event)" />
+      <div class="fixed right-0 bottom-0 z-50 size-2.5 cursor-se-resize" @mousedown="startWindowResize('bottom-right', $event)" />
+    </template>
+
     <V1Atelier
       v-if="design === 'v1'"
       :store="store"

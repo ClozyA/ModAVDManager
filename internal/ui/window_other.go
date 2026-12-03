@@ -11,9 +11,10 @@ import (
 )
 
 type Window struct {
-	Edge    bool
-	Started time.Time
-	Done    <-chan struct{}
+	WebView2 bool
+	Edge     bool
+	Started  time.Time
+	Done     <-chan struct{}
 }
 
 func LaunchWindow(string, string) (*Window, error) {

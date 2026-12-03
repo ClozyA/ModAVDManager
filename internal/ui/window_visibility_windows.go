@@ -14,6 +14,9 @@ import (
 )
 
 func changeManagerWindows(rootDir string, toggle bool) (bool, error) {
+	if found, err := toggleWebView2Window(toggle); found || err != nil {
+		return found, err
+	}
 	return changeEdgeWindows(edgeProfileDir(rootDir), toggle)
 }
 

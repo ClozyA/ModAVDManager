@@ -22,17 +22,29 @@ import (
 
 // Window is the manager window that LaunchWindow opened.
 type Window struct {
+	// WebView2: a frameless native WebView2 host window whose titlebar and controls are rendered by the page.
+	WebView2 bool
 	// Edge: an Edge app window; false = the default browser (nothing to wait for).
 	Edge    bool
 	Started time.Time
-	// Done is closed when the Edge process exits; nil for the default browser. An Edge that finds one already
+	// Done is closed when the window exits; nil for the default browser. An Edge that finds one already
 	// running on the same profile hands the window to it and exits at once.
 	Done <-chan struct{}
 }
 
-// LaunchWindow opens the login URL in the root's own Edge app window, or in the default browser when Edge
+// LaunchWindow opens the login URL in a frameless WebView2 window when Edge WebView2 Runtime is available
+// (unless MODAVD_WINDOW=edge), otherwise in the root's own Edge app window, or in the default browser when Edge
 // is missing or does not start.
 func LaunchWindow(rootDir, url string) (*Window, error) {
+	if !useEdgeWindow() {
+		if w, err := launchWebView2(url, WebView2ProfileDirFor(rootDir), false); err == nil {
+			return w, nil
+		}
+	}
+	return launchEdgeOrBrowser(rootDir, url)
+}
+
+func launchEdgeOrBrowser(rootDir, url string) (*Window, error) {
 	if exe := FindEdge(); exe != "" {
 		profile := edgeProfileDir(rootDir)
 		markEdgeProfile(profile, rootDir) // best effort: without it the profile is only never cleaned up

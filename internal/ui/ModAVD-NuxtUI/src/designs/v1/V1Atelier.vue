@@ -10,7 +10,9 @@ import ShimmerButton from '../../components/inspira/ShimmerButton.vue'
 import type { FeatureAction, FeatureKind } from '../../components/shared/InstanceFeatureModal.vue'
 import OptionalComponentsList from '../../components/shared/OptionalComponentsList.vue'
 import ScreenPreview from '../../components/shared/ScreenPreview.vue'
+import WindowControls from '../../components/shared/WindowControls.vue'
 import type { ActiveView, DiagnosticItem, Instance, InstanceStatus, ModAVDStore } from '../../data/store'
+import { onTitlebarDblClick, startWindowDrag } from '../../utils/windowHost'
 
 type BadgeColor = 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'error' | 'neutral'
 
@@ -245,8 +247,12 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
 
 <template>
   <div class="min-h-screen bg-(--ui-bg) pb-24 text-(--ui-text) transition-colors duration-200">
-    <!-- #367 #369 #381 #382: Topbar -->
-    <header class="sticky top-0 z-20 border-b border-(--ui-border) bg-(--ui-bg)/90 backdrop-blur-xl">
+    <!-- #367 #369 #381 #382: Topbar (also serves as frameless window drag bar) -->
+    <header
+      class="sticky top-0 z-20 border-b border-(--ui-border) bg-(--ui-bg)/90 backdrop-blur-xl select-none"
+      @mousedown="startWindowDrag"
+      @dblclick="onTitlebarDblClick"
+    >
       <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-5 py-2.5">
         <!-- Left: Clickable ModAVD -> default browser GitHub (#382), non-clickable version (#380), root chip (#367) -->
         <div class="flex min-w-0 items-center gap-2.5">
@@ -338,6 +344,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
             @click="emit('toggle-theme')"
           />
           <ShimmerButton label="新建实例" icon="i-lucide-plus" size="sm" class="ml-1" @click="emit('open-create')" />
+          <WindowControls variant="normal" />
         </div>
       </div>
     </header>

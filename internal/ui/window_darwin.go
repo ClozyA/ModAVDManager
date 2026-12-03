@@ -10,6 +10,7 @@ import (
 )
 
 type Window struct {
+	WebView2 bool
 	// Edge is the historical name of the owned app-window flag; macOS uses Chrome.
 	Edge    bool
 	Started time.Time

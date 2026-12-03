@@ -132,6 +132,15 @@ test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and 
   const dlgZ = await settingsDlg.evaluate((el) => Number(getComputedStyle(el).zIndex))
   assert.ok(noticeZ > dlgZ, `expected toast z-index (${noticeZ}) > dialog z-index (${dlgZ})`)
 
+  // Verify frameless window controls: hidden in normal browser, visible in frameless host
+  assert.equal(await page.getByRole('button', { name: '最小化' }).count(), 0)
+  for (const design of ['v1', 'v1-glass'] as const) {
+    await page.goto(`${baseUrl}?design=${design}&theme=light&mock=1&frameless=1`)
+    assert.ok(await page.getByRole('button', { name: '最小化' }).isVisible())
+    assert.ok(await page.getByRole('button', { name: '最大化' }).isVisible())
+    assert.ok(await page.getByRole('button', { name: '关闭' }).isVisible())
+  }
+
   assert.deepEqual(await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations), [])
   assert.deepEqual(externalRequests, [])
   assert.deepEqual(scriptErrors, [])

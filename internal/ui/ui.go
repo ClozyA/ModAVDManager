@@ -265,9 +265,14 @@ func newServer(opt Options) (*server, error) {
 		s.openPath = shellOpen
 	}
 	if s.launch == nil {
-		s.launch = func(url string) (*Window, error) { return LaunchWindow(opt.Root.Dir, url) }
 		if opt.ChromeWindow {
 			s.launch = LaunchChromeWindow
+		} else {
+			rootDir := opt.Root.Dir
+			dev := opt.Dev
+			s.launch = func(u string) (*Window, error) {
+				return launchServerWindow(u, rootDir, dev, lg)
+			}
 		}
 	}
 	if s.removeOld == nil {
@@ -380,6 +385,8 @@ func Run(ctx context.Context, opt Options) error {
 	if opt.OpenWindow && startErr == nil {
 		if w, err = s.launch(base + "?t=" + s.token); err != nil {
 			s.log.Errorf("打不开管理器窗口: %v", err)
+		} else if w.WebView2 {
+			s.log.Infof("已用无边框 WebView2 窗口打开管理器")
 		} else if w.Edge {
 			s.log.Infof("已用 %s 应用窗口打开管理器", appBrowserName())
 		} else {
@@ -397,6 +404,7 @@ func Run(ctx context.Context, opt Options) error {
 		s.waitForExit(ctx, w)
 	}
 	s.stopTray()
+	closeWebView2Window()
 
 	s.log.Infof("管理器退出")
 	s.cancel() // ends the event streams, which Shutdown would otherwise wait for
@@ -448,7 +456,7 @@ func (s *server) waitForExit(ctx context.Context, w *Window) {
 			return
 		case <-edgeDone:
 			edgeDone = nil
-			if time.Since(w.Started) < edgeHandoffWindow {
+			if !w.WebView2 && time.Since(w.Started) < edgeHandoffWindow {
 				if runtime.GOOS == "darwin" {
 					s.log.Infof("Chrome 把窗口交给了已在运行的 Chrome；之后按页面连接判断窗口是否关闭")
 				} else {
