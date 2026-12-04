@@ -213,14 +213,18 @@ export interface ManagerSettings {
   cdkSaved: boolean
   checked: boolean
   checking: boolean
+  submitting: boolean
   hasUpdate: boolean
   latestVersion: string
   latestSource: string
+  preparedVersion: string
   canInstall: boolean
   updatable: boolean
   notUpdatableReason: string
   lastUpdateError: string
   lastUpdateAdvice: string
+  actionError: string
+  actionAdvice: string
   message: string
   language: string
   systemLanguage: string
@@ -312,7 +316,8 @@ export interface ModAVDStore {
   setUpdateSource: (source: UpdateSource) => Promise<void>
   saveCdk: (value: string) => Promise<void>
   checkUpdate: () => Promise<void>
-  applyUpdateNow: () => Promise<void>
+  applyUpdateNow: (confirmed?: number[]) => Promise<boolean>
+  cancelJob: (id: string) => Promise<void>
   togglePlayStore: (inst: Instance) => Promise<void>
   importPlayStore: (files: File[]) => Promise<boolean>
   installPlayStore: (inst: Instance) => Promise<KernelSUActionResult>
@@ -501,11 +506,13 @@ interface RawUpdatePayload {
   update_available?: boolean
   latest_version?: string
   latest_source?: string
+  prepared_version?: string
   can_install?: boolean
   updatable?: boolean
   not_updatable_reason?: string
   message?: string
   error?: { message?: string; advice?: string }
+  last_update_failure?: { message?: string; advice?: string }
   last_result?: { action?: string; ok?: boolean; error?: string; advice?: string }
 }
 
@@ -868,14 +875,18 @@ export function createModAVDStore(): ModAVDStore {
       cdkSaved: false,
       checked: false,
       checking: false,
+      submitting: false,
       hasUpdate: false,
       latestVersion: '',
       latestSource: '',
+      preparedVersion: '',
       canInstall: false,
       updatable: true,
       notUpdatableReason: '',
       lastUpdateError: '',
       lastUpdateAdvice: '',
+      actionError: '',
+      actionAdvice: '',
       message: '',
       language: 'auto',
       systemLanguage: '',
@@ -1129,6 +1140,7 @@ export function createModAVDStore(): ModAVDStore {
     ms.hasUpdate = !!u.update_available
     ms.latestVersion = u.latest_version ? String(u.latest_version).replace(/^v/, '') : ''
     ms.latestSource = u.latest_source || ''
+    ms.preparedVersion = u.prepared_version ? String(u.prepared_version).replace(/^v/, '') : ''
     ms.canInstall = !!u.can_install
     ms.updatable = u.updatable !== false
     ms.notUpdatableReason = u.not_updatable_reason || ''
@@ -1136,6 +1148,9 @@ export function createModAVDStore(): ModAVDStore {
     if (u.error?.message) {
       ms.lastUpdateError = u.error.message
       ms.lastUpdateAdvice = u.error.advice || ''
+    } else if (u.last_update_failure?.message) {
+      ms.lastUpdateError = u.last_update_failure.message
+      ms.lastUpdateAdvice = u.last_update_failure.advice || ''
     } else if (u.last_result && u.last_result.action && !u.last_result.ok) {
       ms.lastUpdateError = u.last_result.error || '更新未成功'
       ms.lastUpdateAdvice = u.last_result.advice || ''
@@ -1285,6 +1300,18 @@ export function createModAVDStore(): ModAVDStore {
           }
           if ((j.kind === 'ksu-import' || j.kind === 'playstore-import') && j.state !== 'running') {
             apiJson<RawComponentsPayload>('GET', '/api/components').then(applyComponents).catch(() => {})
+          }
+          if (j.kind === 'update' && j.state === 'failed') {
+            state.managerSettings.actionError = j.message || '更新失败'
+            state.managerSettings.actionAdvice = j.advice || ''
+            flashNotice(`更新失败：${j.message || '请查看日志'}`)
+          } else if (j.kind === 'update' && j.state === 'done') {
+            state.managerSettings.actionError = ''
+            state.managerSettings.actionAdvice = ''
+            const r = raw.result as { handoff?: boolean; message?: string } | undefined
+            flashNotice(r?.handoff
+              ? '正在换上新版：管理器窗口即将自动关闭并在更新后重新打开'
+              : (r?.message || '更新任务已完成'))
           }
         } catch { /* ignore */ }
       })
@@ -1484,27 +1511,70 @@ export function createModAVDStore(): ModAVDStore {
   }
 
   async function checkUpdate(): Promise<void> {
-    if (!state.liveMode) return
+    state.managerSettings.actionError = ''
+    state.managerSettings.actionAdvice = ''
+    if (!state.liveMode) {
+      flashNotice('演示模式：已模拟检查更新')
+      return
+    }
     state.managerSettings.checking = true
     try {
       const res = await apiJson<RawUpdatePayload>('POST', '/api/update/check', {})
       applyUpdate(res)
+      if (res?.error?.message) {
+        state.managerSettings.actionError = res.error.message
+        state.managerSettings.actionAdvice = res.error.advice || ''
+      } else if (res?.update_available && res.latest_version) {
+        flashNotice(`发现新版本 ${res.latest_version}`)
+      } else {
+        flashNotice('当前已是最新版本')
+      }
     } catch (e) {
       state.managerSettings.checking = false
-      flashNotice(`检查更新失败：${errorMessage(e)}`)
+      const msg = errorMessage(e)
+      state.managerSettings.actionError = msg
+      state.managerSettings.actionAdvice = e instanceof ApiError ? (e.advice || '') : ''
+      flashNotice(`检查更新失败：${msg}`)
     }
   }
 
-  async function applyUpdateNow(): Promise<void> {
+  async function applyUpdateNow(confirmed?: number[]): Promise<boolean> {
+    state.managerSettings.actionError = ''
+    state.managerSettings.actionAdvice = ''
     if (!state.liveMode) {
       flashNotice('演示模式：生产环境将调用 /api/update/apply')
-      return
+      return true
     }
+    state.managerSettings.submitting = true
     try {
-      await apiJson('POST', '/api/update/apply', {})
-      flashNotice('已开始下载并准备更新，可在活动日志查看进度')
+      const body = confirmed ? { confirmed } : {}
+      const rawJob = await apiJson<RawJob>('POST', '/api/update/apply', body)
+      if (rawJob && rawJob.id) {
+        const j = mapJob(rawJob)
+        const idx = state.jobs.findIndex((x) => x.id === j.id)
+        if (idx >= 0) state.jobs[idx] = j
+        else state.jobs.unshift(j)
+      }
+      flashNotice('已开始下载并准备更新…')
+      return true
     } catch (e) {
-      flashNotice(`启动更新失败：${errorMessage(e)}`)
+      const msg = errorMessage(e)
+      state.managerSettings.actionError = msg
+      state.managerSettings.actionAdvice = e instanceof ApiError ? (e.advice || '') : ''
+      flashNotice(`启动更新失败：${msg}`)
+      return false
+    } finally {
+      state.managerSettings.submitting = false
+    }
+  }
+
+  async function cancelJob(id: string): Promise<void> {
+    if (!id || !state.liveMode) return
+    try {
+      await apiJson('POST', `/api/jobs/${encodeURIComponent(id)}/cancel`, {})
+      flashNotice('已请求取消任务')
+    } catch (e) {
+      flashNotice(`取消任务失败：${errorMessage(e)}`)
     }
   }
 
@@ -1917,6 +1987,7 @@ export function createModAVDStore(): ModAVDStore {
     saveCdk,
     checkUpdate,
     applyUpdateNow,
+    cancelJob,
     togglePlayStore,
     importPlayStore,
     installPlayStore,

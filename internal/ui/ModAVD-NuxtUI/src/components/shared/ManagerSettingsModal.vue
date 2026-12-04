@@ -26,6 +26,34 @@ const tabItems = [
 ]
 
 const ms = computed(() => props.store.state.managerSettings)
+const confirmStopOpen = ref(false)
+
+const activeUpdateJob = computed(() =>
+  props.store.state.jobs.find((j) => j.kind === 'update' && j.state === 'running') || null,
+)
+const runningInstances = computed(() =>
+  props.store.state.instances.filter((i) => i.status === 'online' || i.status === 'starting'),
+)
+const updateBusy = computed(() => ms.value.submitting || Boolean(activeUpdateJob.value))
+const canClickInstall = computed(() =>
+  (ms.value.hasUpdate || Boolean(ms.value.preparedVersion))
+  && ms.value.canInstall
+  && ms.value.updatable
+  && !ms.value.checking
+  && !updateBusy.value,
+)
+const targetVersion = computed(() => ms.value.preparedVersion || ms.value.latestVersion)
+
+function onClickInstall(): void {
+  if (!canClickInstall.value) return
+  if (runningInstances.value.length > 0 && !confirmStopOpen.value) {
+    confirmStopOpen.value = true
+    return
+  }
+  confirmStopOpen.value = false
+  const confirmed = runningInstances.value.map((i) => i.index)
+  void props.store.applyUpdateNow(confirmed)
+}
 
 const langOptions = computed<Array<{ label: string; value: string }>>(() => {
   const sys = ms.value.systemLanguage
@@ -45,9 +73,14 @@ const langOptions = computed<Array<{ label: string; value: string }>>(() => {
 })
 
 const updateHeadline = computed<{ title: string; badge: string; color: 'info' | 'primary' | 'success' | 'neutral' }>(() => {
+  if (activeUpdateJob.value) return { title: '正在更新 ModAVD…', badge: '更新中', color: 'info' }
   if (ms.value.checking) return { title: '正在检查更新…', badge: '检查中', color: 'info' }
-  if (ms.value.hasUpdate && ms.value.latestVersion) {
-    return { title: `发现新版本 v${ms.value.latestVersion}`, badge: '可更新', color: 'primary' }
+  if (targetVersion.value && (ms.value.hasUpdate || ms.value.preparedVersion)) {
+    return {
+      title: ms.value.preparedVersion ? `v${ms.value.preparedVersion} 已就绪，待安装` : `发现新版本 v${ms.value.latestVersion}`,
+      badge: '可更新',
+      color: 'primary',
+    }
   }
   if (ms.value.checked) {
     return { title: '当前已是最新版本', badge: '最新', color: 'success' }
@@ -56,8 +89,9 @@ const updateHeadline = computed<{ title: string; badge: string; color: 'info' | 
 })
 
 const updateSubtext = computed(() => {
+  if (activeUpdateJob.value?.message) return activeUpdateJob.value.message
   if (ms.value.message) return ms.value.message
-  if (ms.value.hasUpdate) return '下载后自动校验签名并在安全关机后替换程序。'
+  if (ms.value.hasUpdate || ms.value.preparedVersion) return '下载后自动校验签名并在安全关机后替换程序。'
   if (ms.value.checked) return '已向所选更新源核对版本，目前无需升级。'
   return '点击右侧「检查」向所选更新源查询是否有新版本。'
 })
@@ -93,34 +127,70 @@ function onSelectLanguage(val: unknown): void {
 
         <!-- Update Section (#378, #379, #380) -->
         <div v-if="activeTab === 'update'" class="space-y-4">
-          <!-- No "当前版本" row (#380 — already in top bar); honest live update status -->
-          <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-semibold text-(--ui-text-highlighted)">{{ updateHeadline.title }}</span>
-                <UBadge :color="updateHeadline.color" variant="soft" size="xs">{{ updateHeadline.badge }}</UBadge>
+          <!-- No "当前版本" row (#380 — already in top bar); honest live update status + progress -->
+          <div class="space-y-3 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-semibold text-(--ui-text-highlighted)">{{ updateHeadline.title }}</span>
+                  <UBadge :color="updateHeadline.color" variant="soft" size="xs">{{ updateHeadline.badge }}</UBadge>
+                </div>
+                <p class="mt-1 text-xs text-(--ui-text-muted)">{{ updateSubtext }}</p>
               </div>
-              <p class="mt-1 text-xs text-(--ui-text-muted)">{{ updateSubtext }}</p>
+              <div class="flex items-center gap-2">
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="outline"
+                  icon="i-lucide-refresh-cw"
+                  label="检查"
+                  :loading="ms.checking"
+                  :disabled="updateBusy"
+                  @click="confirmStopOpen = false; store.checkUpdate()"
+                />
+                <UButton
+                  v-if="ms.hasUpdate || ms.preparedVersion"
+                  size="xs"
+                  color="primary"
+                  icon="i-lucide-download"
+                  :label="updateBusy ? '正在更新…' : '立即更新'"
+                  :loading="updateBusy"
+                  :disabled="!canClickInstall"
+                  @click="onClickInstall"
+                />
+              </div>
             </div>
-            <div class="flex items-center gap-2">
-              <UButton
-                size="xs"
-                color="neutral"
-                variant="outline"
-                icon="i-lucide-refresh-cw"
-                label="检查"
-                :loading="ms.checking"
-                @click="store.checkUpdate()"
-              />
-              <UButton
-                v-if="ms.hasUpdate"
-                size="xs"
-                color="primary"
-                icon="i-lucide-download"
-                label="立即更新"
-                :disabled="!ms.canInstall"
-                @click="store.applyUpdateNow()"
-              />
+
+            <!-- Live update job progress bar + cancel -->
+            <div v-if="activeUpdateJob" class="space-y-2 border-t border-(--ui-border) pt-3">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <span class="truncate text-(--ui-text-toned)">{{ activeUpdateJob.message || '正在下载并校验更新包…' }}</span>
+                <div class="flex shrink-0 items-center gap-2">
+                  <span v-if="activeUpdateJob.progress > 0" class="font-mono text-[11px] text-(--ui-text-muted)">
+                    {{ activeUpdateJob.progress }}%
+                  </span>
+                  <UButton
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    label="取消"
+                    @click="store.cancelJob(activeUpdateJob.id)"
+                  />
+                </div>
+              </div>
+              <UProgress :model-value="activeUpdateJob.progress || undefined" color="primary" size="sm" />
+            </div>
+
+            <!-- Confirmation when instances are running -->
+            <div
+              v-else-if="confirmStopOpen && runningInstances.length > 0"
+              class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <span>当前有 {{ runningInstances.length }} 台实例正在运行，下载完成后会先安全关机再替换程序。</span>
+              <div class="flex items-center gap-1.5">
+                <UButton size="xs" color="neutral" variant="ghost" label="取消" @click="confirmStopOpen = false" />
+                <UButton size="xs" color="primary" icon="i-lucide-power" label="关机并更新" @click="onClickInstall" />
+              </div>
             </div>
           </div>
 
@@ -130,14 +200,23 @@ function onSelectLanguage(val: unknown): void {
           >
             {{ ms.notUpdatableReason }}
           </div>
-
-          <!-- #380: Show last update failure with reason and advice -->
           <div
-            v-if="ms.lastUpdateError"
+            v-else-if="ms.loaded && !ms.canInstall && (ms.hasUpdate || ms.preparedVersion)"
+            class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300"
+          >
+            当前启动方式不支持在界面内自更新，请关掉管理器后运行 <code class="font-mono">tools\modavd.exe update install</code>。
+          </div>
+
+          <!-- Immediate check/apply error OR last recorded update failure -->
+          <div
+            v-if="ms.actionError || ms.lastUpdateError"
+            role="alert"
             class="space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
           >
-            <p class="font-medium">上次更新没成功：{{ ms.lastUpdateError }}</p>
-            <p v-if="ms.lastUpdateAdvice" class="text-[11px] opacity-90">建议：{{ ms.lastUpdateAdvice }}</p>
+            <p class="font-medium">{{ ms.actionError ? `无法更新：${ms.actionError}` : `上次更新没成功：${ms.lastUpdateError}` }}</p>
+            <p v-if="ms.actionAdvice || ms.lastUpdateAdvice" class="text-[11px] opacity-90">
+              建议：{{ ms.actionAdvice || ms.lastUpdateAdvice }}
+            </p>
           </div>
 
           <!-- #378: Silent switch between GitHub / Mirror酱 without toast spam -->

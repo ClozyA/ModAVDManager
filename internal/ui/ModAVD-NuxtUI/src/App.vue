@@ -202,11 +202,11 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       :preselect-index="collectPreselectIndex"
     />
 
-    <!-- Live Notice Pill -->
+    <!-- Live Notice Pill (z-[110] stays visible above z-50 modals and z-100 poppers) -->
     <div
       v-if="store.state.notice"
       role="status"
-      class="fixed top-18 right-6 z-50 rounded-xl border border-(--ui-border-accented) bg-(--ui-bg-elevated) px-4 py-2.5 text-xs font-medium text-(--ui-text-highlighted) shadow-lg"
+      class="pointer-events-auto fixed top-18 right-6 z-[110] max-w-md rounded-xl border border-(--ui-border-accented) bg-(--ui-bg-elevated) px-4 py-2.5 text-xs font-medium text-(--ui-text-highlighted) shadow-xl"
     >
       {{ store.state.notice }}
     </div>
