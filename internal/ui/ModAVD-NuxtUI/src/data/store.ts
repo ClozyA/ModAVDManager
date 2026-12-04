@@ -79,6 +79,24 @@ export interface Instance {
   disk: DiskInfo
 }
 
+export interface PlayStoreFile {
+  name: string
+  guest?: string
+  size: number
+  present: boolean
+}
+
+export interface PlayStoreComponentStatus {
+  dir: string
+  ready: boolean
+  source: string
+  version: string
+  archive: string
+  downloadBytes: number
+  installSupported: boolean
+  files: PlayStoreFile[]
+}
+
 export interface KernelSUFile {
   name: string
   aliases?: string[]
@@ -254,6 +272,7 @@ export interface ModAVDState {
   instances: Instance[]
   diagnostics: DiagnosticItem[]
   components: ComponentItem[]
+  playStore: PlayStoreComponentStatus | null
   kernelsu: KernelSUComponentStatus | null
   jobs: JobItem[]
   logs: LogEntry[]
@@ -295,6 +314,10 @@ export interface ModAVDStore {
   checkUpdate: () => Promise<void>
   applyUpdateNow: () => Promise<void>
   togglePlayStore: (inst: Instance) => Promise<void>
+  importPlayStore: (files: File[]) => Promise<boolean>
+  installPlayStore: (inst: Instance) => Promise<KernelSUActionResult>
+  uninstallPlayStore: (inst: Instance) => Promise<boolean>
+  copyGsfId: (inst: Instance) => Promise<void>
   fetchKernelSU: () => Promise<boolean>
   importKernelSU: (files: File[]) => Promise<boolean>
   installKernelSU: (inst: Instance) => Promise<KernelSUActionResult>
@@ -421,6 +444,24 @@ interface RawComponentItem {
   optional?: boolean
 }
 
+interface RawPlayStoreFile {
+  name: string
+  guest?: string
+  size?: number
+  present?: boolean
+}
+
+interface RawPlayStoreStatus {
+  dir?: string
+  ready?: boolean
+  source?: string
+  version?: string
+  archive?: string
+  download_bytes?: number
+  install_supported?: boolean
+  files?: RawPlayStoreFile[]
+}
+
 interface RawKernelSUFile {
   name: string
   aliases?: string[]
@@ -446,6 +487,7 @@ interface RawKernelSUStatus {
 
 interface RawComponentsPayload {
   components?: RawComponentItem[]
+  play_store?: RawPlayStoreStatus
   kernelsu?: RawKernelSUStatus
 }
 
@@ -734,9 +776,23 @@ function demoFixture() {
       { id: 'emulator', name: 'Android 模拟器核心', version: '37.2.10', installed: true, optional: false, detail: '必需组件' },
       { id: 'system-image', name: 'Android 14 Google APIs x86_64', version: 'API 34 · r07', installed: true, optional: false, detail: '必需组件' },
       { id: 'launcher', name: '轻量桌面 µLauncher', version: '0.6.1', installed: true, optional: true, detail: '可选组件' },
-      { id: 'playstore', name: 'Google Play 商店服务', version: '已就绪', installed: true, optional: true, detail: '可选组件' },
-      { id: 'kernelsu', name: 'KernelSU 模块组件', version: '3.3.1', installed: true, optional: true, detail: '可选组件' },
     ] satisfies ComponentItem[],
+    playStore: {
+      dir: 'X:\\ModAVD\\sdk\\playstore',
+      ready: true,
+      source: 'download',
+      version: 'r07',
+      archive: 'x86_64-34_r07.zip',
+      downloadBytes: 1580000000,
+      installSupported: true,
+      files: [
+        { name: 'Phonesky.apk', size: 35651584, present: true },
+        { name: 'PrebuiltGmsCore.apk', size: 121634816, present: true },
+        { name: 'GoogleServicesFramework.apk', size: 8388608, present: true },
+        { name: 'GooglePartnerSetup.apk', size: 4194304, present: true },
+        { name: 'source.properties', size: 256, present: true },
+      ],
+    } satisfies PlayStoreComponentStatus,
     kernelsu: {
       dir: 'X:\\ModAVD\\sdk\\kernelsu',
       ready: true,
@@ -828,6 +884,7 @@ export function createModAVDStore(): ModAVDStore {
     instances: [],
     diagnostics: [],
     components: [],
+    playStore: null,
     kernelsu: null,
     jobs: [],
     logs: [],
@@ -924,6 +981,7 @@ export function createModAVDStore(): ModAVDStore {
     state.instances = f.instances
     state.diagnostics = f.diagnostics
     state.components = f.components
+    state.playStore = f.playStore
     state.kernelsu = f.kernelsu
     state.jobs = f.jobs
     state.logs = f.logs
@@ -1011,6 +1069,26 @@ export function createModAVDStore(): ModAVDStore {
       optional: !!c.optional,
       detail: c.optional ? '可选组件' : '必需组件',
     }))
+    if (!Array.isArray(res) && res?.play_store) {
+      const ps = res.play_store
+      state.playStore = {
+        dir: ps.dir || '',
+        ready: !!ps.ready,
+        source: ps.source || '',
+        version: ps.version || '',
+        archive: ps.archive || '',
+        downloadBytes: ps.download_bytes || 0,
+        installSupported: ps.install_supported !== false,
+        files: Array.isArray(ps.files)
+          ? ps.files.map((f) => ({
+              name: f.name,
+              guest: f.guest,
+              size: f.size || 0,
+              present: !!f.present,
+            }))
+          : [],
+      }
+    }
     if (!Array.isArray(res) && res?.kernelsu) {
       const k = res.kernelsu
       state.kernelsu = {
@@ -1534,6 +1612,93 @@ export function createModAVDStore(): ModAVDStore {
     }
   }
 
+  async function importPlayStore(files: File[]): Promise<boolean> {
+    if (!files.length) return false
+    if (!state.liveMode) {
+      if (state.playStore) {
+        state.playStore.ready = true
+        state.playStore.files.forEach((f) => { f.present = true })
+      }
+      flashNotice(`演示模式：已模拟导入 ${files.length} 个 Google Play 商店文件`)
+      return true
+    }
+    try {
+      const fd = new FormData()
+      for (const f of files) fd.append('file', f, f.name)
+      await apiJson('POST', '/api/components/import-playstore', fd)
+      flashNotice(`已提交导入 ${files.length} 个 Google Play 商店文件，可在活动日志查看进度`)
+      return true
+    } catch (e) {
+      flashNotice(`导入 Google Play 商店文件失败：${errorMessage(e)}`)
+      return false
+    }
+  }
+
+  async function installPlayStore(inst: Instance): Promise<KernelSUActionResult> {
+    if (!state.liveMode) {
+      inst.playStore = true
+      inst.playStorePartial = false
+      flashNotice(`演示模式：已为「${inst.title}」补全 Google Play 商店`)
+      return { ok: true }
+    }
+    try {
+      await apiJson('POST', `/api/instances/${inst.index}/playstore-install`, {})
+      flashNotice(`已开始为「${inst.title}」补全 Google Play 商店，可在活动日志查看进度`)
+      return { ok: true }
+    } catch (e) {
+      if (e instanceof ApiError && e.details?.reason === 'playstore_files_missing') {
+        void apiJson<RawComponentsPayload>('GET', '/api/components').then(applyComponents).catch(() => {})
+        flashNotice('尚未备齐 Google Play 商店的 5 个文件，请先下载或导入')
+        return { ok: false, missingFiles: true, error: e.message }
+      }
+      const msg = errorMessage(e)
+      flashNotice(`补全 Google Play 商店失败：${msg}`)
+      return { ok: false, error: msg }
+    }
+  }
+
+  async function uninstallPlayStore(inst: Instance): Promise<boolean> {
+    if (!state.liveMode) {
+      inst.playStore = false
+      inst.playStorePartial = false
+      flashNotice(`演示模式：已从「${inst.title}」移除 Google Play 商店`)
+      return true
+    }
+    try {
+      await apiJson('POST', `/api/instances/${inst.index}/playstore-uninstall`, {})
+      flashNotice(`已开始从「${inst.title}」移除 Google Play 商店，可在活动日志查看进度`)
+      return true
+    } catch (e) {
+      flashNotice(`移除 Google Play 商店失败：${errorMessage(e)}`)
+      return false
+    }
+  }
+
+  async function copyGsfId(inst: Instance): Promise<void> {
+    if (!state.liveMode) {
+      const demo = '3849201948271640123'
+      navigator.clipboard?.writeText(demo).catch(() => {})
+      flashNotice(`演示模式：已复制 GSF ID ${demo}`)
+      return
+    }
+    try {
+      const res = await apiJson<{ decimal?: string; hex?: string }>('GET', `/api/instances/${inst.index}/playstore-gsfid`)
+      const val = res?.decimal || res?.hex || ''
+      if (!val) {
+        flashNotice('还没有 GSF ID：请开机联网等待一两分钟后再试')
+        return
+      }
+      navigator.clipboard?.writeText(val).catch(() => {})
+      flashNotice(`已复制 GSF ID：${val}（可到 google.com/android/uncertified 登记）`)
+    } catch (e) {
+      if (e instanceof ApiError && e.details?.reason === 'no_gsf_id') {
+        flashNotice('还没有 GSF ID：实例里的 Google 服务框架联网登记后才有，请稍后再试')
+        return
+      }
+      flashNotice(`读取 GSF ID 失败：${errorMessage(e)}`)
+    }
+  }
+
   async function fetchKernelSU(): Promise<boolean> {
     if (!state.liveMode) {
       if (state.kernelsu) {
@@ -1753,6 +1918,10 @@ export function createModAVDStore(): ModAVDStore {
     checkUpdate,
     applyUpdateNow,
     togglePlayStore,
+    importPlayStore,
+    installPlayStore,
+    uninstallPlayStore,
+    copyGsfId,
     fetchKernelSU,
     importKernelSU,
     installKernelSU,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import type { FeatureAction, FeatureKind } from './InstanceFeatureModal.vue'
 import type { Instance, ModAVDStore, Orientation, SoundMode } from '../../data/store'
 
 const props = withDefaults(defineProps<{
@@ -13,7 +14,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:open': [value: boolean]
   save: []
-  'open-ksu': [inst: Instance, action: 'install' | 'uninstall']
+  'open-feature': [inst: Instance, feature: FeatureKind, action: FeatureAction]
   'open-ksu-modules': [inst: Instance]
 }>()
 
@@ -224,37 +225,64 @@ const diskPercent = computed(() => {
         <!-- Storage & Ecosystem Tab -->
         <div v-else class="space-y-3">
           <div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
-            <div class="flex items-center justify-between text-xs">
+            <div class="flex items-center justify-between gap-2 text-xs">
               <span class="font-medium text-(--ui-text-highlighted)">数据盘占用（{{ instance.config.diskMode === 'auto' ? '自动扩盘' : '手动固定' }}）</span>
               <span class="font-mono text-(--ui-text-muted)">{{ instance.disk.usedGb }} GB / {{ instance.disk.totalGb }} GB</span>
             </div>
             <UProgress class="mt-2" :model-value="diskPercent" :color="instance.disk.low ? 'warning' : 'primary'" />
-          </div>
-          <div class="flex flex-wrap gap-2">
-            <UButton
-              color="neutral"
-              variant="soft"
-              icon="i-lucide-hard-drive"
-              label="回收空闲磁盘空间 (fstrim)"
-              size="sm"
-              @click="store.trimDisk(instance)"
-            />
-            <UButton
-              color="neutral"
-              variant="soft"
-              icon="i-lucide-store"
-              :label="instance.playStore ? '移除 Google Play 商店' : '补全 Google Play 商店'"
-              size="sm"
-              @click="store.togglePlayStore(instance)"
-            />
+            <div class="mt-3">
+              <UButton
+                color="neutral"
+                variant="soft"
+                icon="i-lucide-hard-drive"
+                label="回收空闲磁盘空间 (fstrim)"
+                size="xs"
+                @click="store.trimDisk(instance)"
+              />
+            </div>
           </div>
 
-          <div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
+          <!-- Unified symmetric Optional Extensions card: Google Play Store & KernelSU -->
+          <div class="divide-y divide-(--ui-border) rounded-xl border border-(--ui-border) bg-(--ui-bg-muted)">
+            <div class="flex flex-wrap items-center justify-between gap-2 p-4">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-semibold text-(--ui-text-highlighted)">Google Play 商店</span>
+                  <UBadge :color="instance.playStore ? 'success' : 'neutral'" variant="soft" size="xs">
+                    {{ instance.playStore ? '已安装' : '未安装' }}
+                  </UBadge>
+                </div>
+                <p class="mt-0.5 text-[11px] text-(--ui-text-muted)">
+                  为当前实例补全 Play 商店、Play 服务与 GSF，需冷启动一次生效。
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <UButton
+                  v-if="instance.playStore"
+                  size="xs"
+                  color="neutral"
+                  variant="soft"
+                  icon="i-lucide-copy"
+                  label="复制 GSF ID"
+                  :disabled="instance.status !== 'online'"
+                  @click="store.copyGsfId(instance)"
+                />
+                <UButton
+                  size="xs"
+                  :color="instance.playStore ? 'error' : 'primary'"
+                  variant="soft"
+                  :icon="instance.playStore ? 'i-lucide-x' : 'i-lucide-plus'"
+                  :label="instance.playStore ? '移除…' : '补全…'"
+                  @click="emit('update:open', false); emit('open-feature', instance, 'playstore', instance.playStore ? 'uninstall' : 'install')"
+                />
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 p-4">
+              <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="text-xs font-semibold text-(--ui-text-highlighted)">KernelSU（实验）</span>
-                  <UBadge :color="instance.kernelsu ? 'primary' : 'neutral'" variant="soft" size="xs">
+                  <UBadge :color="instance.kernelsu ? 'success' : 'neutral'" variant="soft" size="xs">
                     {{ instance.kernelsu ? '已启用' : '未启用' }}
                   </UBadge>
                 </div>
@@ -266,19 +294,19 @@ const diskPercent = computed(() => {
                 <UButton
                   v-if="instance.kernelsu"
                   size="xs"
-                  color="primary"
+                  color="neutral"
                   variant="soft"
-                  icon="i-lucide-blocks"
-                  label="KernelSU 模块…"
+                  icon="i-lucide-download"
+                  label="导入模块…"
                   @click="emit('update:open', false); emit('open-ksu-modules', instance)"
                 />
                 <UButton
                   size="xs"
                   :color="instance.kernelsu ? 'error' : 'primary'"
                   variant="soft"
-                  :icon="instance.kernelsu ? 'i-lucide-shield-off' : 'i-lucide-shield-plus'"
-                  :label="instance.kernelsu ? '移除 KernelSU…' : '启用 KernelSU…'"
-                  @click="emit('update:open', false); emit('open-ksu', instance, instance.kernelsu ? 'uninstall' : 'install')"
+                  :icon="instance.kernelsu ? 'i-lucide-x' : 'i-lucide-plus'"
+                  :label="instance.kernelsu ? '移除…' : '启用…'"
+                  @click="emit('update:open', false); emit('open-feature', instance, 'ksu', instance.kernelsu ? 'uninstall' : 'install')"
                 />
               </div>
             </div>

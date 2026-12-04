@@ -3,8 +3,8 @@ import { onMounted, ref, watchEffect } from 'vue'
 import CollectDiagnosticsModal from './components/shared/CollectDiagnosticsModal.vue'
 import ComponentsFetchModal from './components/shared/ComponentsFetchModal.vue'
 import CreateInstanceModal from './components/shared/CreateInstanceModal.vue'
+import InstanceFeatureModal, { type FeatureAction, type FeatureKind } from './components/shared/InstanceFeatureModal.vue'
 import InstanceSettingsModal from './components/shared/InstanceSettingsModal.vue'
-import KernelSUActionModal from './components/shared/KernelSUActionModal.vue'
 import KernelSUModulesModal from './components/shared/KernelSUModulesModal.vue'
 import ManagerSettingsModal from './components/shared/ManagerSettingsModal.vue'
 import { createModAVDStore, type ActiveView, type DesignVariant, type Instance } from './data/store'
@@ -49,11 +49,13 @@ const createOpen = ref<boolean>(initialDialog === 'create')
 const settingsOpen = ref<boolean>(initialDialog === 'settings')
 const managerSettingsOpen = ref<boolean>(initialDialog === 'manager-settings' || openParam === 'update')
 const componentsFetchOpen = ref<boolean>(initialDialog === 'components-fetch')
+const componentsFetchPlayStore = ref<boolean>(false)
 const collectOpen = ref<boolean>(initialDialog === 'collect')
 const collectPreselectIndex = ref<number | null>(null)
-const ksuActionOpen = ref<boolean>(false)
-const ksuActionMode = ref<'install' | 'uninstall'>('install')
-const ksuActionTarget = ref<Instance | null>(null)
+const featureModalOpen = ref<boolean>(false)
+const featureModalKind = ref<FeatureKind>('playstore')
+const featureModalAction = ref<FeatureAction>('install')
+const featureModalTarget = ref<Instance | null>(null)
 const ksuModulesOpen = ref<boolean>(false)
 const ksuModulesTarget = ref<Instance | null>(null)
 
@@ -78,7 +80,7 @@ watchEffect(() => {
     || managerSettingsOpen.value
     || componentsFetchOpen.value
     || collectOpen.value
-    || ksuActionOpen.value
+    || featureModalOpen.value
     || ksuModulesOpen.value
   store.setShotsPaused(anyModal)
 })
@@ -101,10 +103,16 @@ function openCollect(preselect: number | null = null): void {
   collectOpen.value = true
 }
 
-function openKsuAction(inst: Instance, action: 'install' | 'uninstall'): void {
-  ksuActionTarget.value = inst
-  ksuActionMode.value = action
-  ksuActionOpen.value = true
+function openComponentsFetch(withPlayStore = false): void {
+  componentsFetchPlayStore.value = withPlayStore
+  componentsFetchOpen.value = true
+}
+
+function openFeatureModal(inst: Instance, feature: FeatureKind, action: FeatureAction): void {
+  featureModalTarget.value = inst
+  featureModalKind.value = feature
+  featureModalAction.value = action
+  featureModalOpen.value = true
 }
 
 function openKsuModules(inst: Instance): void {
@@ -130,9 +138,9 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @open-create="createOpen = true"
       @open-settings="openSettings"
       @open-manager-settings="managerSettingsOpen = true"
-      @open-components-fetch="componentsFetchOpen = true"
+      @open-components-fetch="openComponentsFetch"
       @open-collect="openCollect"
-      @open-ksu="openKsuAction"
+      @open-feature="openFeatureModal"
       @open-ksu-modules="openKsuModules"
     />
     <V1LiquidGlass
@@ -145,9 +153,9 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @open-create="createOpen = true"
       @open-settings="openSettings"
       @open-manager-settings="managerSettingsOpen = true"
-      @open-components-fetch="componentsFetchOpen = true"
+      @open-components-fetch="openComponentsFetch"
       @open-collect="openCollect"
-      @open-ksu="openKsuAction"
+      @open-feature="openFeatureModal"
       @open-ksu-modules="openKsuModules"
     />
 
@@ -159,14 +167,16 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       :instance="settingsTarget"
       :store="store"
       @save="store.saveInstanceSettings(settingsTarget)"
-      @open-ksu="openKsuAction"
+      @open-feature="openFeatureModal"
       @open-ksu-modules="openKsuModules"
     />
-    <KernelSUActionModal
-      v-model:open="ksuActionOpen"
-      :instance="ksuActionTarget"
-      :action="ksuActionMode"
+    <InstanceFeatureModal
+      v-model:open="featureModalOpen"
+      :instance="featureModalTarget"
+      :feature="featureModalKind"
+      :action="featureModalAction"
       :store="store"
+      @open-components-fetch="openComponentsFetch"
     />
     <KernelSUModulesModal
       v-model:open="ksuModulesOpen"
@@ -181,7 +191,11 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @update:design="design = $event"
       @toggle-theme="isDark = !isDark"
     />
-    <ComponentsFetchModal v-model:open="componentsFetchOpen" :store="store" />
+    <ComponentsFetchModal
+      v-model:open="componentsFetchOpen"
+      :store="store"
+      :default-play-store="componentsFetchPlayStore"
+    />
     <CollectDiagnosticsModal
       v-model:open="collectOpen"
       :store="store"

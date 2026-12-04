@@ -5,8 +5,10 @@ import type { ComponentSource, ModAVDStore } from '../../data/store'
 const props = withDefaults(defineProps<{
   open?: boolean
   store: ModAVDStore
+  defaultPlayStore?: boolean
 }>(), {
   open: false,
+  defaultPlayStore: false,
 })
 
 const emit = defineEmits<{
@@ -77,6 +79,7 @@ watch(
     if (!val) return
     errorMsg.value = ''
     accepted.value = false
+    playStore.value = props.defaultPlayStore
     try {
       const saved = await props.store.getComponentSource()
       source.value = saved.source

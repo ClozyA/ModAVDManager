@@ -57,9 +57,10 @@ test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and 
   await page.getByRole('button', { name: '列表' }).click()
   await page.getByRole('button', { name: '卡片' }).click()
 
-  // Verify KernelSU modules modal via instance dropdown menu
+  // Verify unified Play Store + KernelSU items in instance dropdown menu
   await page.locator('article button[aria-haspopup="menu"]').first().click()
-  await page.getByRole('menuitem', { name: 'KernelSU 模块…' }).click()
+  await page.getByRole('menuitem', { name: '移除 Google Play 商店…' }).waitFor()
+  await page.getByRole('menuitem', { name: '导入 KernelSU 模块…' }).click()
   const ksuModDlg = page.getByRole('dialog', { name: 'KernelSU 模块管理' })
   await ksuModDlg.waitFor()
   await ksuModDlg.getByText('ReZygisk', { exact: true }).waitFor()
@@ -79,9 +80,10 @@ test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and 
   await dialog.getByRole('button', { name: '立即创建实例' }).click()
   await dialog.waitFor({ state: 'hidden' })
 
-  // Verify #381 deep links (?open=check -> diagnostics + KernelSU component card + #379 fetch modal + #316 collect modal, ?open=update -> settings)
+  // Verify #381 deep links (?open=check -> diagnostics + unified optional components (Play Store + KernelSU) + #379 fetch modal + #316 collect modal)
   await page.goto(`${baseUrl}?design=v1-glass&theme=light&mock=1&open=check`)
   await page.getByText('问题反馈与电脑检查').waitFor()
+  await page.getByText('Google Play 商店服务').waitFor()
   await page.getByText('KernelSU 组件（实验）').waitFor()
   await page.getByRole('button', { name: '补全组件…' }).click()
   const fetchDlg = page.getByRole('dialog', { name: '补全组件' })

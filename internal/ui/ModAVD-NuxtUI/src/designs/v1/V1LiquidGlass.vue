@@ -7,7 +7,8 @@ import CardSpotlight from '../../components/inspira/CardSpotlight.vue'
 import type { DockItem } from '../../components/inspira/Dock.vue'
 import NumberTicker from '../../components/inspira/NumberTicker.vue'
 import ShimmerButton from '../../components/inspira/ShimmerButton.vue'
-import KernelSUComponentCard from '../../components/shared/KernelSUComponentCard.vue'
+import type { FeatureAction, FeatureKind } from '../../components/shared/InstanceFeatureModal.vue'
+import OptionalComponentsList from '../../components/shared/OptionalComponentsList.vue'
 import ScreenPreview from '../../components/shared/ScreenPreview.vue'
 import type { ActiveView, DiagnosticItem, Instance, InstanceStatus, ModAVDStore, StatusFilter } from '../../data/store'
 
@@ -28,15 +29,15 @@ const emit = defineEmits<{
   'open-create': []
   'open-settings': [inst: Instance]
   'open-manager-settings': []
-  'open-components-fetch': []
+  'open-components-fetch': [playStore?: boolean]
   'open-collect': [preselect: number | null]
-  'open-ksu': [inst: Instance, action: 'install' | 'uninstall']
+  'open-feature': [inst: Instance, feature: FeatureKind, action: FeatureAction]
   'open-ksu-modules': [inst: Instance]
 }>()
 
 const {
   state, stats, filteredInstances, flashNotice, setViewMode,
-  refreshCheck, togglePower, openRootFolder, openHomepage, openCollectFolder, copyReportConfig, trimDisk, formatUptime,
+  refreshCheck, togglePower, openRootFolder, openHomepage, openCollectFolder, copyReportConfig, trimDisk, copyGsfId, formatUptime,
 } = props.store
 
 const statusFilterTabs: Array<{ v: StatusFilter; l: string }> = [
@@ -168,14 +169,37 @@ function checkItemBadge(item: DiagnosticItem): { label: string; color: BadgeColo
   return { label: '提醒', color: 'warning' }
 }
 
+const coreComponents = computed(() =>
+  state.components.filter((c) => c.id !== 'play-store' && c.id !== 'playstore' && c.id !== 'kernelsu'),
+)
+
 function menuItems(inst: Instance): DropdownMenuItem[][] {
-  const ksuItems: DropdownMenuItem[] = inst.kernelsu
+  const playStoreItems: DropdownMenuItem[] = inst.playStore
     ? [
-        { label: 'KernelSU 模块…', icon: 'i-lucide-blocks', onSelect: () => emit('open-ksu-modules', inst) },
-        { label: '移除 KernelSU…', icon: 'i-lucide-shield-off', onSelect: () => emit('open-ksu', inst, 'uninstall') },
+        {
+          label: '复制 GSF ID',
+          icon: 'i-lucide-copy',
+          disabled: inst.status !== 'online',
+          onSelect: () => { void copyGsfId(inst) },
+        },
+        { label: '移除 Google Play 商店…', icon: 'i-lucide-x', onSelect: () => emit('open-feature', inst, 'playstore', 'uninstall') },
       ]
     : [
-        { label: '启用 KernelSU…', icon: 'i-lucide-shield-plus', onSelect: () => emit('open-ksu', inst, 'install') },
+        { label: '补全 Google Play 商店…', icon: 'i-lucide-plus', onSelect: () => emit('open-feature', inst, 'playstore', 'install') },
+        ...(inst.playStorePartial
+          ? [{ label: '移除 Google Play 商店…', icon: 'i-lucide-x', onSelect: () => emit('open-feature', inst, 'playstore', 'uninstall') }]
+          : []),
+      ]
+  const ksuItems: DropdownMenuItem[] = inst.kernelsu
+    ? [
+        { label: '导入 KernelSU 模块…', icon: 'i-lucide-download', onSelect: () => emit('open-ksu-modules', inst) },
+        { label: '移除 KernelSU…', icon: 'i-lucide-x', onSelect: () => emit('open-feature', inst, 'ksu', 'uninstall') },
+      ]
+    : [
+        { label: '启用 KernelSU（实验）…', icon: 'i-lucide-plus', onSelect: () => emit('open-feature', inst, 'ksu', 'install') },
+        ...(inst.kernelsuPartial
+          ? [{ label: '移除 KernelSU…', icon: 'i-lucide-x', onSelect: () => emit('open-feature', inst, 'ksu', 'uninstall') }]
+          : []),
       ]
   return [
     [
@@ -183,7 +207,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
       { label: '回收磁盘空间', icon: 'i-lucide-hard-drive', onSelect: () => { void trimDisk(inst) } },
       { label: '收集问题信息…', icon: 'i-lucide-bug', onSelect: () => emit('open-collect', inst.index) },
     ],
-    ksuItems,
+    [...playStoreItems, ...ksuItems],
     [
       {
         label: '强制关机',
@@ -885,11 +909,11 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                 <div v-if="!state.componentsLoaded" class="py-6 text-center text-xs text-(--ui-text-muted)">
                   正在检测已安装组件…
                 </div>
-                <div v-else-if="state.components.length === 0" class="py-6 text-center text-xs text-(--ui-text-muted)">
+                <div v-else-if="coreComponents.length === 0 && !state.playStore && !state.kernelsu" class="py-6 text-center text-xs text-(--ui-text-muted)">
                   暂未获取到组件列表
                 </div>
                 <div v-else class="mt-3 divide-y divide-(--ui-border-muted)">
-                  <div v-for="comp in state.components" :key="comp.id" class="flex items-center justify-between gap-2 py-2.5">
+                  <div v-for="comp in coreComponents" :key="comp.id" class="flex items-center justify-between gap-2 py-2.5">
                     <div class="min-w-0">
                       <p class="truncate text-xs font-medium text-(--ui-text-highlighted)">{{ comp.name }}</p>
                       <p class="truncate font-mono text-[11px] text-(--ui-text-muted)">{{ comp.version }} · {{ comp.detail }}</p>
@@ -899,7 +923,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                     </UBadge>
                   </div>
                 </div>
-                <KernelSUComponentCard :store="store" variant="glass" />
+                <OptionalComponentsList :store="store" @open-components-fetch="emit('open-components-fetch', $event)" />
               </div>
             </div>
           </div>
