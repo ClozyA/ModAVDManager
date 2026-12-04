@@ -72,9 +72,53 @@ export interface Instance {
   bridge: string
   playStore: boolean
   playStorePartial: boolean
+  kernelsu: boolean
+  kernelsuPartial: boolean
   gles32: boolean
   proxy: ProxyInfo
   disk: DiskInfo
+}
+
+export interface KernelSUFile {
+  name: string
+  aliases?: string[]
+  size: number
+  present: boolean
+  isLkm?: boolean
+  downloadUrl?: string
+}
+
+export interface KernelSUComponentStatus {
+  dir: string
+  ready: boolean
+  source: string
+  version: string
+  kernelVersion: string
+  lkmVerMagic: string
+  lkmSha256: string
+  lkmVerification: string
+  files: KernelSUFile[]
+  downloadAvailable: boolean
+  installSupported: boolean
+}
+
+export interface KernelSUModule {
+  id: string
+  name: string
+  version: string
+  versionCode?: string
+  author?: string
+  description?: string
+  enabled: boolean
+  update?: boolean
+  remove?: boolean
+  metamodule?: boolean
+}
+
+export interface KernelSUActionResult {
+  ok: boolean
+  missingFiles?: boolean
+  error?: string
 }
 
 export interface DiagnosticItem {
@@ -210,6 +254,7 @@ export interface ModAVDState {
   instances: Instance[]
   diagnostics: DiagnosticItem[]
   components: ComponentItem[]
+  kernelsu: KernelSUComponentStatus | null
   jobs: JobItem[]
   logs: LogEntry[]
 }
@@ -250,6 +295,13 @@ export interface ModAVDStore {
   checkUpdate: () => Promise<void>
   applyUpdateNow: () => Promise<void>
   togglePlayStore: (inst: Instance) => Promise<void>
+  fetchKernelSU: () => Promise<boolean>
+  importKernelSU: (files: File[]) => Promise<boolean>
+  installKernelSU: (inst: Instance) => Promise<KernelSUActionResult>
+  uninstallKernelSU: (inst: Instance, purge: boolean) => Promise<boolean>
+  listKernelSUModules: (inst: Instance) => Promise<KernelSUModule[]>
+  installKernelSUModules: (inst: Instance, files: File[]) => Promise<boolean>
+  removeKernelSUModule: (inst: Instance, id: string) => Promise<boolean>
   setLocalePreference: (pref: string) => Promise<void>
   openRootFolder: () => Promise<void>
   openHomepage: () => Promise<void>
@@ -295,6 +347,8 @@ interface RawInstance {
   bridge?: string
   play_store?: boolean
   play_store_partial?: boolean
+  kernelsu?: boolean
+  kernelsu_partial?: boolean
   gles32?: boolean
   config?: {
     memory_mb?: number
@@ -367,8 +421,32 @@ interface RawComponentItem {
   optional?: boolean
 }
 
+interface RawKernelSUFile {
+  name: string
+  aliases?: string[]
+  size?: number
+  present?: boolean
+  is_lkm?: boolean
+  download_url?: string
+}
+
+interface RawKernelSUStatus {
+  dir?: string
+  ready?: boolean
+  source?: string
+  version?: string
+  kernel_version?: string
+  lkm_vermagic?: string
+  lkm_sha256?: string
+  lkm_verification?: string
+  files?: RawKernelSUFile[]
+  download_available?: boolean
+  install_supported?: boolean
+}
+
 interface RawComponentsPayload {
   components?: RawComponentItem[]
+  kernelsu?: RawKernelSUStatus
 }
 
 interface RawUpdatePayload {
@@ -429,21 +507,43 @@ const SETUP_STEP_LABELS: Record<string, string> = {
   sdcard: '正在等待存储空间就绪…',
 }
 
+class ApiError extends Error {
+  code?: string
+  advice?: string
+  details?: Record<string, unknown>
+  constructor(message: string, code?: string, advice?: string, details?: Record<string, unknown>) {
+    super(message)
+    this.code = code
+    this.advice = advice
+    this.details = details
+  }
+}
+
 async function apiJson<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {}
   const init: RequestInit = { method, credentials: 'same-origin', cache: 'no-store', headers }
-  if (body !== undefined) {
+  if (body instanceof FormData) {
+    init.body = body
+  } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(body)
   }
   const res = await fetch(url, init)
   if (!res.ok) {
     let msg = `HTTP ${res.status}`
+    let code: string | undefined
+    let advice: string | undefined
+    let details: Record<string, unknown> | undefined
     try {
-      const err = (await res.json()) as { error?: { message?: string } }
+      const err = (await res.json()) as {
+        error?: { code?: string; message?: string; advice?: string; details?: Record<string, unknown> }
+      }
       if (err?.error?.message) msg = err.error.message
+      code = err?.error?.code
+      advice = err?.error?.advice
+      details = err?.error?.details
     } catch { /* ignore */ }
-    throw new Error(msg)
+    throw new ApiError(msg, code, advice, details)
   }
   const ct = res.headers.get('Content-Type') || ''
   return (ct.includes('json') ? res.json() : res.text()) as Promise<T>
@@ -529,6 +629,8 @@ function mapInstance(
     bridge: raw.bridge || '',
     playStore: !!raw.play_store,
     playStorePartial: !!raw.play_store_partial,
+    kernelsu: !!raw.kernelsu,
+    kernelsuPartial: !!raw.kernelsu_partial,
     gles32: !!raw.gles32,
     proxy: {
       enabled: !!proxy?.enabled,
@@ -563,7 +665,7 @@ function demoFixture() {
         serial: 'emulator-20000', adb: '127.0.0.1:20001', adbPort: 20001, grpcPort: 20002,
         shmReady: true, shotUrl: '', shotSource: 'shm' as ShotSource,
         config: { memoryMb: 6144, cpu: 6, fps: 60, resolution: 720, width: 1280, height: 720, dpiSetting: 0, orientation: 'landscape' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: true, sound: 'off' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: true, playStorePartial: false, gles32: false,
+        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: true, playStorePartial: false, kernelsu: true, kernelsuPartial: false, gles32: false,
         proxy: { enabled: true, server: 'socks5://10.0.2.2:7890', apps: ['com.hypergryph.arknights', 'com.google.android.gms'], health: 'ok' as ProxyHealth, summary: '已生效 · 2 个应用 → socks5://10.0.2.2:7890' },
         disk: { usedGb: 24.8, freeGb: 231.2, totalGb: 256, low: false, warning: '' },
       },
@@ -573,7 +675,7 @@ function demoFixture() {
         serial: 'emulator-20010', adb: '127.0.0.1:20011', adbPort: 20011, grpcPort: 20012,
         shmReady: true, shotUrl: '', shotSource: 'shm' as ShotSource,
         config: { memoryMb: 6144, cpu: 6, fps: 60, resolution: 1080, width: 1080, height: 1920, dpiSetting: 0, orientation: 'portrait' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: true, sound: 'window' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'installed', playStore: true, playStorePartial: false, gles32: true,
+        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'installed', playStore: true, playStorePartial: false, kernelsu: false, kernelsuPartial: false, gles32: true,
         proxy: { enabled: true, server: 'socks5://10.0.2.2:7890', apps: ['com.proximabeta.nikke'], health: 'ok' as ProxyHealth, summary: '已生效 · 1 个应用 → socks5://10.0.2.2:7890' },
         disk: { usedGb: 36.4, freeGb: 219.6, totalGb: 256, low: false, warning: '' },
       },
@@ -584,7 +686,7 @@ function demoFixture() {
         serial: 'emulator-20020', adb: '127.0.0.1:20021', adbPort: 20021, grpcPort: 20022,
         shmReady: false, shotUrl: '', shotSource: '' as ShotSource,
         config: { memoryMb: 6144, cpu: 4, fps: 60, resolution: 720, width: 1280, height: 720, dpiSetting: 0, orientation: 'landscape' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: false, sound: 'off' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: false, playStorePartial: false, gles32: false,
+        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: false, playStorePartial: false, kernelsu: false, kernelsuPartial: false, gles32: false,
         proxy: { enabled: false, server: '', apps: [], health: 'off' as ProxyHealth, summary: '' },
         disk: { usedGb: 18.6, freeGb: 237.4, totalGb: 256, low: false, warning: '' },
       },
@@ -594,7 +696,7 @@ function demoFixture() {
         serial: 'emulator-20030', adb: '127.0.0.1:20031', adbPort: 20031, grpcPort: 20032,
         shmReady: true, shotUrl: '', shotSource: 'shm' as ShotSource,
         config: { memoryMb: 8192, cpu: 6, fps: 60, resolution: 1080, width: 1920, height: 1080, dpiSetting: 280, orientation: 'landscape' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: true, sound: 'off' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'installed', playStore: true, playStorePartial: false, gles32: false,
+        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'installed', playStore: true, playStorePartial: false, kernelsu: false, kernelsuPartial: false, gles32: false,
         proxy: { enabled: true, server: 'socks5://10.0.2.2:7890', apps: ['com.miHoYo.hkrpg', 'com.google.android.gms'], health: 'err' as ProxyHealth, summary: '代理端口 127.0.0.1:7890 未响应（名单内应用已断网保护）' },
         disk: { usedGb: 41.2, freeGb: 214.8, totalGb: 256, low: false, warning: '' },
       },
@@ -604,7 +706,7 @@ function demoFixture() {
         serial: 'emulator-20040', adb: '127.0.0.1:20041', adbPort: 20041, grpcPort: 20042,
         shmReady: false, shotUrl: '', shotSource: '' as ShotSource,
         config: { memoryMb: 4096, cpu: 4, fps: 30, resolution: 720, width: 1280, height: 720, dpiSetting: 0, orientation: 'landscape' as Orientation, diskMode: 'manual' as DiskMode, diskGb: 48, appKeepalive: false, sound: 'off' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: false, playStorePartial: false, gles32: false,
+        renderer: 'NVIDIA GeForce RTX 3060 · OpenGL ES 3.0', bridge: 'installed', playStore: false, playStorePartial: false, kernelsu: false, kernelsuPartial: false, gles32: false,
         proxy: { enabled: false, server: '', apps: [], health: 'off' as ProxyHealth, summary: '' },
         disk: { usedGb: 45.2, freeGb: 1.8, totalGb: 47, low: true, warning: '数据盘仅剩 1.8 GB（共 47.0 GB），建议切换自动扩盘或整理磁盘' },
       },
@@ -614,7 +716,7 @@ function demoFixture() {
         serial: 'emulator-20060', adb: '127.0.0.1:20061', adbPort: 20061, grpcPort: 20062,
         shmReady: false, shotUrl: '', shotSource: '' as ShotSource,
         config: { memoryMb: 8192, cpu: 6, fps: 60, resolution: 720, width: 720, height: 1280, dpiSetting: 0, orientation: 'portrait' as Orientation, diskMode: 'auto' as DiskMode, diskGb: 256, appKeepalive: false, sound: 'always' as SoundMode },
-        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'pending', playStore: false, playStorePartial: false, gles32: true,
+        renderer: 'NVIDIA GeForce RTX 3060 · Vulkan', bridge: 'pending', playStore: false, playStorePartial: false, kernelsu: false, kernelsuPartial: false, gles32: true,
         proxy: { enabled: false, server: '', apps: [], health: 'off' as ProxyHealth, summary: '' },
         disk: { usedGb: 12.1, freeGb: 243.9, totalGb: 256, low: false, warning: '' },
       },
@@ -633,8 +735,27 @@ function demoFixture() {
       { id: 'system-image', name: 'Android 14 Google APIs x86_64', version: 'API 34 · r07', installed: true, optional: false, detail: '必需组件' },
       { id: 'launcher', name: '轻量桌面 µLauncher', version: '0.6.1', installed: true, optional: true, detail: '可选组件' },
       { id: 'playstore', name: 'Google Play 商店服务', version: '已就绪', installed: true, optional: true, detail: '可选组件' },
-      { id: 'kernelsu', name: 'KernelSU 模块组件', version: '未安装', installed: false, optional: true, detail: '可选组件' },
+      { id: 'kernelsu', name: 'KernelSU 模块组件', version: '3.3.1', installed: true, optional: true, detail: '可选组件' },
     ] satisfies ComponentItem[],
+    kernelsu: {
+      dir: 'X:\\ModAVD\\sdk\\kernelsu',
+      ready: true,
+      source: 'download',
+      version: '3.3.1',
+      kernelVersion: '6.6.x-android14-x86_64',
+      lkmVerMagic: '6.6.x',
+      lkmSha256: 'demo',
+      lkmVerification: 'official',
+      downloadAvailable: true,
+      installSupported: true,
+      files: [
+        { name: 'kernelsu.ko', size: 1245184, present: true, isLkm: true },
+        { name: 'ksuinit', size: 524288, present: true },
+        { name: 'ksud', size: 3145728, present: true },
+        { name: 'KernelSU.apk', size: 4194304, present: true },
+        { name: 'meta-overlayfs.zip', size: 262144, present: true },
+      ],
+    } satisfies KernelSUComponentStatus,
     jobs: [
       { id: 'j-48', kind: 'start', kindLabel: '开机启动', instanceIndex: 2, instanceTitle: '重返未来 1999', state: 'running', progress: 68, message: '正在做开机后调优 · 注入 Vulkan 驱动与 ARM 转译层', advice: '', createdAt: '14:38:12', duration: '22s' },
       { id: 'j-47', kind: 'install', kindLabel: '安装 APK', instanceIndex: 0, instanceTitle: '明日方舟 · 主号', state: 'running', progress: 42, message: '正在推送并校验 arknights-helper-v2.8.apk（18.4 MB）', advice: '', createdAt: '14:38:28', duration: '6s' },
@@ -707,6 +828,7 @@ export function createModAVDStore(): ModAVDStore {
     instances: [],
     diagnostics: [],
     components: [],
+    kernelsu: null,
     jobs: [],
     logs: [],
   })
@@ -802,6 +924,7 @@ export function createModAVDStore(): ModAVDStore {
     state.instances = f.instances
     state.diagnostics = f.diagnostics
     state.components = f.components
+    state.kernelsu = f.kernelsu
     state.jobs = f.jobs
     state.logs = f.logs
     state.managerSettings.loaded = true
@@ -888,6 +1011,31 @@ export function createModAVDStore(): ModAVDStore {
       optional: !!c.optional,
       detail: c.optional ? '可选组件' : '必需组件',
     }))
+    if (!Array.isArray(res) && res?.kernelsu) {
+      const k = res.kernelsu
+      state.kernelsu = {
+        dir: k.dir || '',
+        ready: !!k.ready,
+        source: k.source || '',
+        version: k.version || '',
+        kernelVersion: k.kernel_version || '',
+        lkmVerMagic: k.lkm_vermagic || '',
+        lkmSha256: k.lkm_sha256 || '',
+        lkmVerification: k.lkm_verification || '',
+        downloadAvailable: !!k.download_available,
+        installSupported: k.install_supported !== false,
+        files: Array.isArray(k.files)
+          ? k.files.map((f) => ({
+              name: f.name,
+              aliases: f.aliases,
+              size: f.size || 0,
+              present: !!f.present,
+              isLkm: !!f.is_lkm,
+              downloadUrl: f.download_url,
+            }))
+          : [],
+      }
+    }
   }
 
   function applyUpdate(u: RawUpdatePayload | null | undefined): void {
@@ -938,6 +1086,10 @@ export function createModAVDStore(): ModAVDStore {
       'disk-trim': '回收磁盘空间', 'disk-compact': '整理磁盘', clone: '复制实例',
       'collect-info': '收集问题信息', components: '补全组件', update: '整包更新',
       'playstore-install': '补全 Play 商店', 'playstore-uninstall': '移除 Play 商店',
+      'playstore-import': '导入 Play 商店文件',
+      'ksu-install': '启用 KernelSU', 'ksu-uninstall': '移除 KernelSU',
+      'ksu-import': '准备 KernelSU 组件',
+      'ksu-module-install': '导入 KernelSU 模块', 'ksu-module-remove': '移除 KernelSU 模块',
     }
     const inst = state.instances.find((i) => i.index === raw.index)
     const pct = raw.progress?.total
@@ -1052,6 +1204,9 @@ export function createModAVDStore(): ModAVDStore {
           }
           if (j.kind === 'components' && j.state === 'done') {
             void refreshCheck(true)
+          }
+          if ((j.kind === 'ksu-import' || j.kind === 'playstore-import') && j.state !== 'running') {
+            apiJson<RawComponentsPayload>('GET', '/api/components').then(applyComponents).catch(() => {})
           }
         } catch { /* ignore */ }
       })
@@ -1192,7 +1347,7 @@ export function createModAVDStore(): ModAVDStore {
         orientation: payload.orientation, diskMode: payload.diskMode, diskGb: gb,
         appKeepalive: false, sound: 'off',
       },
-      renderer: '', bridge: 'installed', playStore: false, playStorePartial: false, gles32: false,
+      renderer: '', bridge: 'installed', playStore: false, playStorePartial: false, kernelsu: false, kernelsuPartial: false, gles32: false,
       proxy: { enabled: false, server: '', apps: [], health: 'off', summary: '' },
       disk: { usedGb: 0, freeGb: gb, totalGb: gb, low: false, warning: '' },
     })
@@ -1379,6 +1534,142 @@ export function createModAVDStore(): ModAVDStore {
     }
   }
 
+  async function fetchKernelSU(): Promise<boolean> {
+    if (!state.liveMode) {
+      if (state.kernelsu) {
+        state.kernelsu.ready = true
+        state.kernelsu.files.forEach((f) => { f.present = true })
+      }
+      flashNotice('演示模式：已模拟下载并校验 KernelSU 官方组件')
+      return true
+    }
+    try {
+      await apiJson('POST', '/api/components/fetch-ksu', {})
+      flashNotice('已开始下载并校验 KernelSU 组件，可在活动日志查看进度')
+      return true
+    } catch (e) {
+      flashNotice(`下载 KernelSU 组件失败：${errorMessage(e)}`)
+      return false
+    }
+  }
+
+  async function importKernelSU(files: File[]): Promise<boolean> {
+    if (!files.length) return false
+    if (!state.liveMode) {
+      if (state.kernelsu) state.kernelsu.ready = true
+      flashNotice(`演示模式：已模拟导入 ${files.length} 个 KernelSU 组件文件`)
+      return true
+    }
+    try {
+      const fd = new FormData()
+      for (const f of files) fd.append('file', f, f.name)
+      await apiJson('POST', '/api/components/import-ksu', fd)
+      flashNotice(`已提交导入 ${files.length} 个 KernelSU 组件文件，可在活动日志查看进度`)
+      return true
+    } catch (e) {
+      flashNotice(`导入 KernelSU 组件失败：${errorMessage(e)}`)
+      return false
+    }
+  }
+
+  async function installKernelSU(inst: Instance): Promise<KernelSUActionResult> {
+    if (!state.liveMode) {
+      inst.kernelsu = true
+      inst.kernelsuPartial = false
+      flashNotice(`演示模式：已为「${inst.title}」启用 KernelSU`)
+      return { ok: true }
+    }
+    try {
+      await apiJson('POST', `/api/instances/${inst.index}/ksu-install`, {})
+      flashNotice(`已开始为「${inst.title}」启用 KernelSU，可在活动日志查看进度`)
+      return { ok: true }
+    } catch (e) {
+      if (e instanceof ApiError && e.details?.reason === 'kernelsu_files_missing') {
+        void apiJson<RawComponentsPayload>('GET', '/api/components').then(applyComponents).catch(() => {})
+        flashNotice('尚未备齐 KernelSU 的 5 个组件文件，请先下载或导入')
+        return { ok: false, missingFiles: true, error: e.message }
+      }
+      const msg = errorMessage(e)
+      flashNotice(`启用 KernelSU 失败：${msg}`)
+      return { ok: false, error: msg }
+    }
+  }
+
+  async function uninstallKernelSU(inst: Instance, purge: boolean): Promise<boolean> {
+    if (!state.liveMode) {
+      inst.kernelsu = false
+      inst.kernelsuPartial = false
+      flashNotice(`演示模式：已为「${inst.title}」移除 KernelSU`)
+      return true
+    }
+    try {
+      await apiJson('POST', `/api/instances/${inst.index}/ksu-uninstall`, { purge })
+      flashNotice(`已开始为「${inst.title}」移除 KernelSU，可在活动日志查看进度`)
+      return true
+    } catch (e) {
+      flashNotice(`移除 KernelSU 失败：${errorMessage(e)}`)
+      return false
+    }
+  }
+
+  const demoKsuModules = reactive<Record<number, KernelSUModule[]>>({
+    0: [
+      { id: 'rezygisk', name: 'ReZygisk', version: 'v1.0.0-rc.2', author: 'PerformanC', description: 'Standalone Zygisk implementation for KernelSU', enabled: true },
+      { id: 'lsposed', name: 'LSPosed (Vector)', version: 'v1.10.1', author: 'JingMatrix', description: 'ART hooking framework', enabled: true },
+    ],
+  })
+
+  async function listKernelSUModules(inst: Instance): Promise<KernelSUModule[]> {
+    if (!state.liveMode) {
+      return [...(demoKsuModules[inst.index] || [])]
+    }
+    const res = await apiJson<{ index?: number; modules?: KernelSUModule[] }>('GET', `/api/instances/${inst.index}/ksu-modules`)
+    return Array.isArray(res?.modules) ? res.modules : []
+  }
+
+  async function installKernelSUModules(inst: Instance, files: File[]): Promise<boolean> {
+    if (!files.length) return false
+    if (!state.liveMode) {
+      const list = demoKsuModules[inst.index] || (demoKsuModules[inst.index] = [])
+      for (const f of files) {
+        const id = f.name.replace(/\.zip$/i, '')
+        if (!list.some((m) => m.id === id)) {
+          list.push({ id, name: id, version: 'local', description: '演示导入模块', enabled: true })
+        }
+      }
+      flashNotice(`演示模式：已向「${inst.title}」导入 ${files.length} 个 KernelSU 模块`)
+      return true
+    }
+    try {
+      const fd = new FormData()
+      for (const f of files) fd.append('file', f, f.name)
+      await apiJson('POST', `/api/instances/${inst.index}/ksu-modules/install`, fd)
+      flashNotice(`正在向「${inst.title}」刷入 ${files.length} 个 KernelSU 模块并冷启动生效`)
+      return true
+    } catch (e) {
+      flashNotice(`导入 KernelSU 模块失败：${errorMessage(e)}`)
+      return false
+    }
+  }
+
+  async function removeKernelSUModule(inst: Instance, id: string): Promise<boolean> {
+    if (!id) return false
+    if (!state.liveMode) {
+      const list = demoKsuModules[inst.index]
+      if (list) demoKsuModules[inst.index] = list.filter((m) => m.id !== id)
+      flashNotice(`演示模式：已移除模块 ${id}`)
+      return true
+    }
+    try {
+      await apiJson('POST', `/api/instances/${inst.index}/ksu-modules/remove`, { id })
+      flashNotice(`已开始从「${inst.title}」移除模块 ${id}`)
+      return true
+    } catch (e) {
+      flashNotice(`移除 KernelSU 模块失败：${errorMessage(e)}`)
+      return false
+    }
+  }
+
   async function getComponentSource(): Promise<ComponentSourceState> {
     if (!state.liveMode) return { source: 'auto', mirrorUrls: [], configured: false }
     const res = await apiJson<{ source?: ComponentSource; mirror_urls?: string[]; configured?: boolean }>('GET', '/api/components/source')
@@ -1462,6 +1753,13 @@ export function createModAVDStore(): ModAVDStore {
     checkUpdate,
     applyUpdateNow,
     togglePlayStore,
+    fetchKernelSU,
+    importKernelSU,
+    installKernelSU,
+    uninstallKernelSU,
+    listKernelSUModules,
+    installKernelSUModules,
+    removeKernelSUModule,
     setLocalePreference,
     openRootFolder,
     openHomepage,

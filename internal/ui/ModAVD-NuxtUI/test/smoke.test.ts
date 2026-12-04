@@ -47,14 +47,24 @@ test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and 
     }
   }
 
-  // Verify #315 (G badge), #305 (no GLES 3.2 on card), #376 (ADB copy notice), Card/List switch
+  // Verify #315 (G badge), KernelSU badge, #305 (no GLES 3.2 on card), #376 (ADB copy notice), Card/List switch
   await page.goto(`${baseUrl}?design=v1&theme=light&mock=1`)
   assert.ok(await page.locator('[aria-label="已装 Google Play 商店"]').first().isVisible())
+  assert.ok(await page.locator('[aria-label="已启用 KernelSU"]').first().isVisible())
   assert.equal(await page.getByText('GLES 3.2').count(), 0)
   await page.locator('[aria-label="复制 ADB 地址 127.0.0.1:20001"]').click()
   await page.getByText('已复制 127.0.0.1:20001').waitFor()
   await page.getByRole('button', { name: '列表' }).click()
   await page.getByRole('button', { name: '卡片' }).click()
+
+  // Verify KernelSU modules modal via instance dropdown menu
+  await page.locator('article button[aria-haspopup="menu"]').first().click()
+  await page.getByRole('menuitem', { name: 'KernelSU 模块…' }).click()
+  const ksuModDlg = page.getByRole('dialog', { name: 'KernelSU 模块管理' })
+  await ksuModDlg.waitFor()
+  await ksuModDlg.getByText('ReZygisk', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await ksuModDlg.waitFor({ state: 'hidden' })
 
   // Verify create-instance modal (including USelect dropdown inside modal and manual disk GB input)
   await page.getByRole('button', { name: '新建实例' }).first().click()
@@ -69,9 +79,10 @@ test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and 
   await dialog.getByRole('button', { name: '立即创建实例' }).click()
   await dialog.waitFor({ state: 'hidden' })
 
-  // Verify #381 deep links (?open=check -> diagnostics + #379 fetch modal + #316 collect modal, ?open=update -> settings)
+  // Verify #381 deep links (?open=check -> diagnostics + KernelSU component card + #379 fetch modal + #316 collect modal, ?open=update -> settings)
   await page.goto(`${baseUrl}?design=v1-glass&theme=light&mock=1&open=check`)
   await page.getByText('问题反馈与电脑检查').waitFor()
+  await page.getByText('KernelSU 组件（实验）').waitFor()
   await page.getByRole('button', { name: '补全组件…' }).click()
   const fetchDlg = page.getByRole('dialog', { name: '补全组件' })
   await fetchDlg.waitFor()

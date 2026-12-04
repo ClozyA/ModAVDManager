@@ -13,6 +13,8 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   'update:open': [value: boolean]
   save: []
+  'open-ksu': [inst: Instance, action: 'install' | 'uninstall']
+  'open-ksu-modules': [inst: Instance]
 }>()
 
 const activeTab = ref<'hardware' | 'proxy' | 'advanced'>('hardware')
@@ -245,6 +247,41 @@ const diskPercent = computed(() => {
               size="sm"
               @click="store.togglePlayStore(instance)"
             />
+          </div>
+
+          <div class="rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-semibold text-(--ui-text-highlighted)">KernelSU（实验）</span>
+                  <UBadge :color="instance.kernelsu ? 'primary' : 'neutral'" variant="soft" size="xs">
+                    {{ instance.kernelsu ? '已启用' : '未启用' }}
+                  </UBadge>
+                </div>
+                <p class="mt-0.5 text-[11px] text-(--ui-text-muted)">
+                  为当前实例单独注入 KernelSU 与 meta-overlayfs，不修改全局系统镜像。
+                </p>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <UButton
+                  v-if="instance.kernelsu"
+                  size="xs"
+                  color="primary"
+                  variant="soft"
+                  icon="i-lucide-blocks"
+                  label="KernelSU 模块…"
+                  @click="emit('update:open', false); emit('open-ksu-modules', instance)"
+                />
+                <UButton
+                  size="xs"
+                  :color="instance.kernelsu ? 'error' : 'primary'"
+                  variant="soft"
+                  :icon="instance.kernelsu ? 'i-lucide-shield-off' : 'i-lucide-shield-plus'"
+                  :label="instance.kernelsu ? '移除 KernelSU…' : '启用 KernelSU…'"
+                  @click="emit('update:open', false); emit('open-ksu', instance, instance.kernelsu ? 'uninstall' : 'install')"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </div>

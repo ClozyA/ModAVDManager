@@ -7,6 +7,7 @@ import CardSpotlight from '../../components/inspira/CardSpotlight.vue'
 import Dock, { type DockItem } from '../../components/inspira/Dock.vue'
 import NumberTicker from '../../components/inspira/NumberTicker.vue'
 import ShimmerButton from '../../components/inspira/ShimmerButton.vue'
+import KernelSUComponentCard from '../../components/shared/KernelSUComponentCard.vue'
 import ScreenPreview from '../../components/shared/ScreenPreview.vue'
 import type { ActiveView, DiagnosticItem, Instance, InstanceStatus, ModAVDStore } from '../../data/store'
 
@@ -29,6 +30,8 @@ const emit = defineEmits<{
   'open-manager-settings': []
   'open-components-fetch': []
   'open-collect': [preselect: number | null]
+  'open-ksu': [inst: Instance, action: 'install' | 'uninstall']
+  'open-ksu-modules': [inst: Instance]
 }>()
 
 const {
@@ -153,6 +156,14 @@ function checkItemBadge(item: DiagnosticItem): { label: string; color: BadgeColo
 }
 
 function menuItems(inst: Instance): DropdownMenuItem[][] {
+  const ksuItems: DropdownMenuItem[] = inst.kernelsu
+    ? [
+        { label: 'KernelSU 模块…', icon: 'i-lucide-blocks', onSelect: () => emit('open-ksu-modules', inst) },
+        { label: '移除 KernelSU…', icon: 'i-lucide-shield-off', onSelect: () => emit('open-ksu', inst, 'uninstall') },
+      ]
+    : [
+        { label: '启用 KernelSU…', icon: 'i-lucide-shield-plus', onSelect: () => emit('open-ksu', inst, 'install') },
+      ]
   return [
     [
       // #369: gear icon for settings
@@ -161,6 +172,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
       // #316: Per-instance collect diagnostics shortcut
       { label: '收集问题信息…', icon: 'i-lucide-bug', onSelect: () => emit('open-collect', inst.index) },
     ],
+    ksuItems,
     [
       // #370: force stop warning hint + detailed hover title
       {
@@ -517,6 +529,14 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                   >
                     G
                   </span>
+                  <span
+                    v-if="inst.kernelsu"
+                    title="已启用 KernelSU"
+                    aria-label="已启用 KernelSU"
+                    class="inline-flex items-center justify-center rounded-md bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-violet-600 select-none dark:text-violet-400"
+                  >
+                    KSU
+                  </span>
                   <UBadge v-if="inst.headless" color="neutral" variant="soft" size="xs">无头</UBadge>
                   <UBadge v-if="inst.diagMode" color="warning" variant="subtle" size="xs">诊断模式</UBadge>
                   <UBadge :color="statusMeta(inst.status).color" variant="soft" size="xs">
@@ -654,6 +674,14 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                           class="inline-flex size-4.5 shrink-0 items-center justify-center rounded-md bg-(--ui-primary)/12 text-[11px] font-bold leading-none text-(--ui-primary) select-none"
                         >
                           G
+                        </span>
+                        <span
+                          v-if="inst.kernelsu"
+                          title="已启用 KernelSU"
+                          aria-label="已启用 KernelSU"
+                          class="inline-flex shrink-0 items-center justify-center rounded-md bg-violet-500/12 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-violet-600 select-none dark:text-violet-400"
+                        >
+                          KSU
                         </span>
                         <UBadge v-if="inst.headless" color="neutral" variant="soft" size="xs">无头</UBadge>
                         <UBadge v-if="inst.diagMode" color="warning" variant="subtle" size="xs">诊断模式</UBadge>
@@ -862,6 +890,7 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                   </UBadge>
                 </div>
               </div>
+              <KernelSUComponentCard :store="store" variant="normal" />
             </div>
           </div>
         </div>

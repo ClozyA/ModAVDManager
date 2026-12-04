@@ -4,6 +4,8 @@ import CollectDiagnosticsModal from './components/shared/CollectDiagnosticsModal
 import ComponentsFetchModal from './components/shared/ComponentsFetchModal.vue'
 import CreateInstanceModal from './components/shared/CreateInstanceModal.vue'
 import InstanceSettingsModal from './components/shared/InstanceSettingsModal.vue'
+import KernelSUActionModal from './components/shared/KernelSUActionModal.vue'
+import KernelSUModulesModal from './components/shared/KernelSUModulesModal.vue'
 import ManagerSettingsModal from './components/shared/ManagerSettingsModal.vue'
 import { createModAVDStore, type ActiveView, type DesignVariant, type Instance } from './data/store'
 import V1Atelier from './designs/v1/V1Atelier.vue'
@@ -49,6 +51,11 @@ const managerSettingsOpen = ref<boolean>(initialDialog === 'manager-settings' ||
 const componentsFetchOpen = ref<boolean>(initialDialog === 'components-fetch')
 const collectOpen = ref<boolean>(initialDialog === 'collect')
 const collectPreselectIndex = ref<number | null>(null)
+const ksuActionOpen = ref<boolean>(false)
+const ksuActionMode = ref<'install' | 'uninstall'>('install')
+const ksuActionTarget = ref<Instance | null>(null)
+const ksuModulesOpen = ref<boolean>(false)
+const ksuModulesTarget = ref<Instance | null>(null)
 
 const store = createModAVDStore()
 const settingsTarget = ref<Instance | null>(store.state.instances[0] ?? null)
@@ -71,6 +78,8 @@ watchEffect(() => {
     || managerSettingsOpen.value
     || componentsFetchOpen.value
     || collectOpen.value
+    || ksuActionOpen.value
+    || ksuModulesOpen.value
   store.setShotsPaused(anyModal)
 })
 
@@ -90,6 +99,17 @@ function openSettings(inst: Instance): void {
 function openCollect(preselect: number | null = null): void {
   collectPreselectIndex.value = preselect
   collectOpen.value = true
+}
+
+function openKsuAction(inst: Instance, action: 'install' | 'uninstall'): void {
+  ksuActionTarget.value = inst
+  ksuActionMode.value = action
+  ksuActionOpen.value = true
+}
+
+function openKsuModules(inst: Instance): void {
+  ksuModulesTarget.value = inst
+  ksuModulesOpen.value = true
 }
 
 const designOptions: Array<{ id: DesignVariant; label: string }> = [
@@ -112,6 +132,8 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @open-manager-settings="managerSettingsOpen = true"
       @open-components-fetch="componentsFetchOpen = true"
       @open-collect="openCollect"
+      @open-ksu="openKsuAction"
+      @open-ksu-modules="openKsuModules"
     />
     <V1LiquidGlass
       v-else
@@ -125,6 +147,8 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @open-manager-settings="managerSettingsOpen = true"
       @open-components-fetch="componentsFetchOpen = true"
       @open-collect="openCollect"
+      @open-ksu="openKsuAction"
+      @open-ksu-modules="openKsuModules"
     />
 
     <!-- Shared Opaque Interactive Modals -->
@@ -135,6 +159,19 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       :instance="settingsTarget"
       :store="store"
       @save="store.saveInstanceSettings(settingsTarget)"
+      @open-ksu="openKsuAction"
+      @open-ksu-modules="openKsuModules"
+    />
+    <KernelSUActionModal
+      v-model:open="ksuActionOpen"
+      :instance="ksuActionTarget"
+      :action="ksuActionMode"
+      :store="store"
+    />
+    <KernelSUModulesModal
+      v-model:open="ksuModulesOpen"
+      :instance="ksuModulesTarget"
+      :store="store"
     />
     <ManagerSettingsModal
       v-model:open="managerSettingsOpen"
