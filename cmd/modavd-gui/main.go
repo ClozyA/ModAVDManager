@@ -375,14 +375,25 @@ func reopen(r *root.Root, noWindow, chromeWindow bool, log *logx.Logger, id upda
 		return 0
 	}
 	log.Infof("管理器已在运行（%s），重新打开窗口", st.URL)
+	if !chromeWindow {
+		if handled, err := forwardWindowOpen(st); handled {
+			return 0
+		} else if err != nil {
+			log.Warnf("通知已运行的管理器打开窗口失败，改为本地打开: %v", err)
+		}
+	}
 	launch := func(url string) (*ui.Window, error) { return ui.LaunchWindow(r.Dir, url) }
 	if chromeWindow {
 		launch = ui.LaunchChromeWindow
 	}
-	if _, err := launch(st.URL + "?t=" + st.Token); err != nil {
+	w, err := launch(st.URL + "?t=" + st.Token)
+	if err != nil {
 		log.Errorf("打不开管理器窗口: %v", err)
 		fatal("打不开管理器窗口：" + err.Error() + "\n\n可以在浏览器里打开 " + st.URL)
 		return 1
+	}
+	if w != nil && w.WebView2 && w.Done != nil {
+		<-w.Done
 	}
 	return 0
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -158,11 +159,20 @@ func OpenWebView2Window(opt WebView2Options) (*WebView2Window, error) {
 
 	go w.runLoop(dllPath)
 
-	if err := <-w.ready; err != nil {
+	timer := time.NewTimer(12 * time.Second)
+	defer timer.Stop()
+	select {
+	case err := <-w.ready:
+		if err != nil {
+			<-w.done
+			return nil, err
+		}
+		return w, nil
+	case <-timer.C:
+		w.Close()
 		<-w.done
-		return nil, err
+		return nil, errors.New("WebView2 窗口初始化超时")
 	}
-	return w, nil
 }
 
 // FindWebView2DLL locates EmbeddedBrowserWebView.dll from an installed Microsoft Edge WebView2 Runtime.

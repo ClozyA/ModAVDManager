@@ -256,6 +256,35 @@ func (s *server) onTrayDoubleClick() { s.trayManagerWindow(true) }
 // onTrayOpen restores existing manager windows before opening a new one.
 func (s *server) onTrayOpen() { s.trayManagerWindow(false) }
 
+// handleWindowOpen is POST /api/window/open: a second ModAVD.exe launch asks the running manager to restore or open
+// its own window (essential for in-process WebView2 windows that live in the running manager process).
+func (s *server) handleWindowOpen(w http.ResponseWriter, r *http.Request) {
+	if err := s.openManagerWindow(); err != nil {
+		writeError(w, errs.Wrap(errs.Internal, err, "打不开管理器窗口"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *server) openManagerWindow() error {
+	s.toggleMu.Lock()
+	defer s.toggleMu.Unlock()
+	if s.trayStopped || s.base == "" {
+		return nil
+	}
+	if found, err := s.managerWindows(false); err != nil {
+		s.log.Warnf("没能切换管理器窗口: %v", err)
+		return err
+	} else if found {
+		return nil
+	}
+	if _, err := s.launch(s.base + "?t=" + s.token); err != nil {
+		s.log.Errorf("打不开管理器窗口: %v", err)
+		return err
+	}
+	return nil
+}
+
 func (s *server) trayManagerWindow(toggle bool) {
 	s.toggleMu.Lock()
 	defer s.toggleMu.Unlock()

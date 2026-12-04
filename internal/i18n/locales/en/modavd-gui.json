@@ -45,5 +45,6 @@
   "请已运行的管理器开实例 %d 失败: %v": "Asking the running manager to start instance %d failed: %v",
   "调试": "Debug",
   "这个根目录的 ModAVD 管理器已经在运行，但找不到它的地址。\n\n%v\n\n根目录：%v": "The ModAVD manager for this root folder is already running, but its address cannot be found.\\n\\n%v\\n\\nRoot folder: %v",
+  "通知已运行的管理器打开窗口失败，改为本地打开: %v": "Failed to ask the running manager to open its window; falling back to local launch: %v",
   "错误": "Error"
 }

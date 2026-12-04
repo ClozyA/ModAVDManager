@@ -32,10 +32,30 @@ func forwardHandoff(st state, id update.HandoffID) error {
 	return nil
 }
 
+// forwardWindowOpen asks the running manager to restore or open its own window (so an in-process WebView2 host
+// window lives inside the running manager rather than this short-lived second process).
+func forwardWindowOpen(st state) (bool, error) {
+	status, _, err := postManagerTimeout(st, "api/window/open", nil, 15*time.Second)
+	if err != nil {
+		return false, err
+	}
+	if status == http.StatusOK {
+		return true, nil
+	}
+	if status == http.StatusNotFound {
+		return false, nil
+	}
+	return false, fmt.Errorf("HTTP %d", status)
+}
+
 // postManager sends one JSON POST to the running manager's local API (path without the leading slash) and returns the
 // status and the body (at most 64 KiB). Only the manager's own address from its state file is accepted, the login
 // cookie goes nowhere else, and neither an environment proxy nor a redirect is followed.
 func postManager(st state, path string, body any) (int, []byte, error) {
+	return postManagerTimeout(st, path, body, 3*time.Second)
+}
+
+func postManagerTimeout(st state, path string, body any, timeout time.Duration) (int, []byte, error) {
 	base, err := url.Parse(st.URL)
 	if err != nil || base.Scheme != "http" || base.Host != "127.0.0.1:"+strconv.Itoa(st.Port) ||
 		base.User != nil || base.Path != "/" || base.RawQuery != "" || base.Fragment != "" || st.Port <= 0 || st.Port > 65535 {
@@ -45,7 +65,7 @@ func postManager(st state, path string, body any) (int, []byte, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, st.URL+path, strings.NewReader(string(data)))
 	if err != nil {

@@ -8,6 +8,7 @@
   "StartOrphan 只能用 OutputPath 指定输出文件": "StartOrphan can only write output to the file given by OutputPath",
   "WebView2 控制器初始化失败 (0x%08x)": "WebView2 controller initialization failed (0x%08x)",
   "WebView2 环境初始化失败 (0x%08x)": "WebView2 environment initialization failed (0x%08x)",
+  "WebView2 窗口初始化超时": "WebView2 window initialization timed out",
   "WebView2 窗口在初始化完成前退出": "WebView2 window exited before initialization finished",
   "中转进程的参数不是合法的 JSON: %v": "The relay process arguments are not valid JSON: %v",
   "中转进程的参数里没有要启动的程序": "The relay process arguments do not name a program to start",
