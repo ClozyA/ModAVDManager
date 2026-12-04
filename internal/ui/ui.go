@@ -403,8 +403,8 @@ func Run(ctx context.Context, opt Options) error {
 	if startErr == nil {
 		s.waitForExit(ctx, w)
 	}
-	s.stopTray()
 	closeWebView2Window()
+	s.stopTray()
 
 	s.log.Infof("管理器退出")
 	s.cancel() // ends the event streams, which Shutdown would otherwise wait for
