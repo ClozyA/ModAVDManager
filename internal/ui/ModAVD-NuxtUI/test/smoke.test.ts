@@ -97,7 +97,15 @@ test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and 
   await collectDlg.waitFor({ state: 'hidden' })
 
   await page.goto(`${baseUrl}?design=v1&theme=dark&mock=1&open=update`)
-  await page.getByRole('dialog', { name: '设置' }).waitFor()
+  const settingsDlg = page.getByRole('dialog', { name: '设置' })
+  await settingsDlg.waitFor()
+  // Verify toast notice stays above modal overlay when clicking update check inside an open modal
+  await settingsDlg.getByRole('button', { name: '检查' }).click()
+  const notice = page.locator('[role="status"]').first()
+  await notice.waitFor()
+  const noticeZ = await notice.evaluate((el) => Number(getComputedStyle(el).zIndex))
+  const dlgZ = await settingsDlg.evaluate((el) => Number(getComputedStyle(el).zIndex))
+  assert.ok(noticeZ > dlgZ, `expected toast z-index (${noticeZ}) > dialog z-index (${dlgZ})`)
 
   assert.deepEqual(await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations), [])
   assert.deepEqual(externalRequests, [])

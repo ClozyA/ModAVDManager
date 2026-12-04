@@ -11,6 +11,8 @@ const props = defineProps<{
 const modules = ref<KernelSUModule[]>([])
 const loading = ref(false)
 const loadError = ref('')
+const actionError = ref('')
+const actionAdvice = ref('')
 const busy = ref(false)
 const zipInput = ref<HTMLInputElement | null>(null)
 
@@ -34,7 +36,11 @@ async function refreshModules(): Promise<void> {
 }
 
 watch([open, () => props.instance?.index], ([isOpen]) => {
-  if (isOpen) void refreshModules()
+  if (isOpen) {
+    actionError.value = ''
+    actionAdvice.value = ''
+    void refreshModules()
+  }
 })
 
 function triggerPickZips(): void {
@@ -47,9 +53,15 @@ async function onPickZips(e: Event): Promise<void> {
   input.value = ''
   if (!files.length || !props.instance) return
   busy.value = true
+  actionError.value = ''
+  actionAdvice.value = ''
   try {
-    const ok = await props.store.installKernelSUModules(props.instance, files)
-    if (ok) open.value = false
+    const res = await props.store.installKernelSUModules(props.instance, files)
+    if (res.ok) open.value = false
+    else {
+      actionError.value = res.error || '导入模块失败'
+      actionAdvice.value = res.advice || ''
+    }
   } finally {
     busy.value = false
   }
@@ -58,14 +70,19 @@ async function onPickZips(e: Event): Promise<void> {
 async function onRemoveModule(mod: KernelSUModule): Promise<void> {
   if (!props.instance || busy.value) return
   busy.value = true
+  actionError.value = ''
+  actionAdvice.value = ''
   try {
-    const ok = await props.store.removeKernelSUModule(props.instance, mod.id)
-    if (ok) {
+    const res = await props.store.removeKernelSUModule(props.instance, mod.id)
+    if (res.ok) {
       if (props.store.state.mockMode) {
         modules.value = modules.value.filter((m) => m.id !== mod.id)
       } else {
         open.value = false
       }
+    } else {
+      actionError.value = res.error || '移除模块失败'
+      actionAdvice.value = res.advice || ''
     }
   } finally {
     busy.value = false
@@ -79,8 +96,8 @@ async function onRemoveModule(mod: KernelSUModule): Promise<void> {
     title="KernelSU 模块管理"
     :description="instance ? `${instance.title}（#${instance.index}）的模块列表与一键批量导入` : ''"
     :ui="{
-      overlay: 'z-50 bg-black/55 backdrop-blur-xs',
-      content: 'z-50 sm:max-w-xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
+      overlay: 'fixed inset-0 z-60 bg-black/55 backdrop-blur-xs',
+      content: 'z-[61] sm:max-w-xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
     }"
   >
     <template #body>
@@ -154,6 +171,15 @@ async function onRemoveModule(mod: KernelSUModule): Promise<void> {
               />
             </div>
           </div>
+        </div>
+
+        <div
+          v-if="actionError"
+          role="alert"
+          class="space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
+        >
+          <p class="font-medium">{{ actionError }}</p>
+          <p v-if="actionAdvice" class="text-[11px] opacity-90">建议：{{ actionAdvice }}</p>
         </div>
 
         <input

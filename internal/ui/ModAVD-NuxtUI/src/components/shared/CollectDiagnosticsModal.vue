@@ -17,11 +17,15 @@ const emit = defineEmits<{
 
 const selectedIndexes = ref<number[]>([])
 const submitting = ref(false)
+const collectError = ref('')
+const collectAdvice = ref('')
 
 watch(
   () => [props.open, props.preselectIndex] as const,
   ([isOpen, preIdx]) => {
     if (!isOpen) return
+    collectError.value = ''
+    collectAdvice.value = ''
     const all = props.store.state.instances
     if (preIdx !== null && preIdx !== undefined && all.some((i) => i.index === preIdx)) {
       selectedIndexes.value = [preIdx]
@@ -33,9 +37,10 @@ watch(
   },
 )
 
-const isRunningCollect = computed(() =>
-  props.store.state.jobs.some((j) => j.kind === 'collect-info' && j.state === 'running'),
+const activeCollectJob = computed(() =>
+  props.store.state.jobs.find((j) => j.kind === 'collect-info' && j.state === 'running') || null,
 )
+const isRunningCollect = computed(() => Boolean(activeCollectJob.value))
 
 const lastCollect = computed(() => props.store.state.lastCollect)
 
@@ -54,9 +59,16 @@ function clearSelection(): void {
 }
 
 async function startCollect(): Promise<void> {
+  if (submitting.value || isRunningCollect.value) return
   submitting.value = true
+  collectError.value = ''
+  collectAdvice.value = ''
   try {
-    await props.store.collectDiagnostics(selectedIndexes.value)
+    const res = await props.store.collectDiagnostics(selectedIndexes.value)
+    if (!res.ok) {
+      collectError.value = res.error || '收集问题信息失败'
+      collectAdvice.value = res.advice || ''
+    }
   } finally {
     submitting.value = false
   }
@@ -70,8 +82,8 @@ async function startCollect(): Promise<void> {
     title="收集问题信息"
     description="问题包只保存在这台电脑上，不会自动上传；导出前自动脱敏本机路径与账号凭据。"
     :ui="{
-      overlay: 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs',
-      content: 'z-50 sm:max-w-xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
+      overlay: 'fixed inset-0 z-60 bg-black/55 backdrop-blur-xs',
+      content: 'z-[61] sm:max-w-xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
     }"
     @update:open="emit('update:open', $event)"
   >
@@ -122,6 +134,27 @@ async function startCollect(): Promise<void> {
           <p v-if="store.state.instances.length > 0" class="text-[11px] text-(--ui-text-muted)">
             已选 {{ selectedIndexes.length }} / {{ store.state.instances.length }} 台实例（若当前后台尚未合并按实例筛选接口，将自动回退为整目录收集）。
           </p>
+        </div>
+
+        <!-- Running collect job progress + cancel -->
+        <div
+          v-if="activeCollectJob"
+          class="space-y-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted) p-3.5 text-xs"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <span class="truncate text-(--ui-text-toned)">{{ activeCollectJob.message || '正在打包日志与诊断信息…' }}</span>
+            <UButton size="xs" color="neutral" variant="ghost" label="取消" @click="store.cancelJob(activeCollectJob.id)" />
+          </div>
+          <UProgress :model-value="activeCollectJob.progress || undefined" color="primary" size="sm" />
+        </div>
+
+        <div
+          v-if="collectError"
+          role="alert"
+          class="space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
+        >
+          <p class="font-medium">{{ collectError }}</p>
+          <p v-if="collectAdvice" class="text-[11px] opacity-90">建议：{{ collectAdvice }}</p>
         </div>
 
         <!-- Latest generated bundle status & actual size -->

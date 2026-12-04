@@ -959,12 +959,15 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                         <UBadge color="warning" variant="solid" size="xs">进行中</UBadge>
                         <span class="text-sm font-semibold text-(--ui-text-highlighted)">{{ job.kindLabel }} · {{ job.instanceTitle }}</span>
                       </div>
-                      <span class="font-mono text-xs text-(--ui-text-muted)">
-                        {{ job.createdAt }}<template v-if="job.duration"> · {{ job.duration }}</template>
-                      </span>
+                      <div class="flex items-center gap-2">
+                        <span class="font-mono text-xs text-(--ui-text-muted)">
+                          {{ job.createdAt }}<template v-if="job.duration"> · {{ job.duration }}</template>
+                        </span>
+                        <UButton size="xs" color="neutral" variant="ghost" label="取消" @click="store.cancelJob(job.id)" />
+                      </div>
                     </div>
                     <p class="mt-2 text-xs text-(--ui-text-toned)">{{ job.message }}</p>
-                    <UProgress class="mt-3" :model-value="job.progress" color="primary" size="sm" />
+                    <UProgress class="mt-3" :model-value="job.progress || undefined" color="primary" size="sm" />
                   </div>
                 </div>
               </BorderBeam>
@@ -973,8 +976,8 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                 <div class="relative z-10">
                   <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
-                      <UBadge :color="job.state === 'done' ? 'success' : 'error'" variant="soft" size="xs">
-                        {{ job.state === 'done' ? '已完成' : '失败' }}
+                      <UBadge :color="job.state === 'done' ? 'success' : (job.state === 'canceled' ? 'neutral' : 'error')" variant="soft" size="xs">
+                        {{ job.state === 'done' ? '已完成' : (job.state === 'canceled' ? '已取消' : '失败') }}
                       </UBadge>
                       <span class="text-sm font-semibold text-(--ui-text-highlighted)">{{ job.kindLabel }} · {{ job.instanceTitle }}</span>
                     </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { FeatureAction, FeatureKind } from './InstanceFeatureModal.vue'
 import type { Instance, ModAVDStore, Orientation, SoundMode } from '../../data/store'
 
@@ -13,10 +13,39 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
-  save: []
   'open-feature': [inst: Instance, feature: FeatureKind, action: FeatureAction]
   'open-ksu-modules': [inst: Instance]
 }>()
+
+const saving = ref(false)
+const saveError = ref('')
+const saveAdvice = ref('')
+
+watch(() => props.open, (val) => {
+  if (val) {
+    saving.value = false
+    saveError.value = ''
+    saveAdvice.value = ''
+  }
+})
+
+async function onSave(): Promise<void> {
+  if (saving.value) return
+  saving.value = true
+  saveError.value = ''
+  saveAdvice.value = ''
+  try {
+    const res = await props.store.saveInstanceSettings(props.instance)
+    if (res.ok) {
+      emit('update:open', false)
+    } else {
+      saveError.value = res.error || '保存设置失败'
+      saveAdvice.value = res.advice || ''
+    }
+  } finally {
+    saving.value = false
+  }
+}
 
 const activeTab = ref<'hardware' | 'proxy' | 'advanced'>('hardware')
 const tabItems = [
@@ -121,8 +150,8 @@ const diskPercent = computed(() => {
     :title="`实例设置 · ${instance.title} · ${instance.name}`"
     :description="`ADB ${instance.adb || '未分配'} · 硬件与显示参数修改将在下次开机生效`"
     :ui="{
-      overlay: 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs',
-      content: 'z-50 sm:max-w-2xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
+      overlay: 'fixed inset-0 z-60 bg-black/55 backdrop-blur-xs',
+      content: 'z-[61] sm:max-w-2xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
     }"
     @update:open="emit('update:open', $event)"
   >
@@ -312,13 +341,21 @@ const diskPercent = computed(() => {
             </div>
           </div>
         </div>
+        <div
+          v-if="saveError"
+          role="alert"
+          class="space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
+        >
+          <p class="font-medium">{{ saveError }}</p>
+          <p v-if="saveAdvice" class="text-[11px] opacity-90">建议：{{ saveAdvice }}</p>
+        </div>
       </div>
     </template>
 
     <template #footer>
       <div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="关闭" @click="emit('update:open', false)" />
-        <UButton color="primary" icon="i-lucide-check" label="保存设置" @click="emit('save'); emit('update:open', false)" />
+        <UButton color="neutral" variant="ghost" label="关闭" :disabled="saving" @click="emit('update:open', false)" />
+        <UButton color="primary" icon="i-lucide-check" label="保存设置" :loading="saving" @click="onSave" />
       </div>
     </template>
   </UModal>

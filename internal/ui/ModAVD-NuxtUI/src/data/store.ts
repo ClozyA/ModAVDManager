@@ -133,11 +133,14 @@ export interface KernelSUModule {
   metamodule?: boolean
 }
 
-export interface KernelSUActionResult {
+export interface ActionResult {
   ok: boolean
   missingFiles?: boolean
   error?: string
+  advice?: string
 }
+
+export type KernelSUActionResult = ActionResult
 
 export interface DiagnosticItem {
   id: string
@@ -311,8 +314,8 @@ export interface ModAVDStore {
   initLiveBackend: () => Promise<void>
   refreshCheck: (force?: boolean) => Promise<void>
   togglePower: (inst: Instance, force?: boolean) => Promise<void>
-  createInstance: (payload: CreateInstancePayload) => Promise<void>
-  saveInstanceSettings: (inst: Instance) => Promise<void>
+  createInstance: (payload: CreateInstancePayload) => Promise<ActionResult>
+  saveInstanceSettings: (inst: Instance) => Promise<ActionResult>
   setUpdateSource: (source: UpdateSource) => Promise<void>
   saveCdk: (value: string) => Promise<void>
   checkUpdate: () => Promise<void>
@@ -321,20 +324,20 @@ export interface ModAVDStore {
   togglePlayStore: (inst: Instance) => Promise<void>
   importPlayStore: (files: File[]) => Promise<boolean>
   installPlayStore: (inst: Instance) => Promise<KernelSUActionResult>
-  uninstallPlayStore: (inst: Instance) => Promise<boolean>
+  uninstallPlayStore: (inst: Instance) => Promise<ActionResult>
   copyGsfId: (inst: Instance) => Promise<void>
   fetchKernelSU: () => Promise<boolean>
   importKernelSU: (files: File[]) => Promise<boolean>
   installKernelSU: (inst: Instance) => Promise<KernelSUActionResult>
-  uninstallKernelSU: (inst: Instance, purge: boolean) => Promise<boolean>
+  uninstallKernelSU: (inst: Instance, purge: boolean) => Promise<ActionResult>
   listKernelSUModules: (inst: Instance) => Promise<KernelSUModule[]>
-  installKernelSUModules: (inst: Instance, files: File[]) => Promise<boolean>
-  removeKernelSUModule: (inst: Instance, id: string) => Promise<boolean>
+  installKernelSUModules: (inst: Instance, files: File[]) => Promise<ActionResult>
+  removeKernelSUModule: (inst: Instance, id: string) => Promise<ActionResult>
   setLocalePreference: (pref: string) => Promise<void>
   openRootFolder: () => Promise<void>
   openHomepage: () => Promise<void>
   openCollectFolder: (jobId: string) => Promise<void>
-  collectDiagnostics: (selectedIndexes?: number[]) => Promise<void>
+  collectDiagnostics: (selectedIndexes?: number[]) => Promise<ActionResult>
   copyReportConfig: () => Promise<void>
   trimDisk: (inst: Instance) => Promise<void>
   getComponentSource: () => Promise<ComponentSourceState>
@@ -1358,7 +1361,7 @@ export function createModAVDStore(): ModAVDStore {
     const missingOptional = state.components.filter((c) => !c.installed).length
     const used = new Set(state.instances.map((i) => i.index))
     let nextFreeIndex = 0
-    while (used.has(nextFreeIndex)) nextFreeIndex++
+    while (used.has(nextFreeIndex) || nextFreeIndex === 5) nextFreeIndex++
     const nextAdbPort = 20001 + nextFreeIndex * 10
     return {
       total, online, starting, activeMemGb, runningJobs, failedJobs,
@@ -1413,7 +1416,15 @@ export function createModAVDStore(): ModAVDStore {
     }
   }
 
-  async function createInstance(payload: CreateInstancePayload): Promise<void> {
+  function upsertRawJob(raw: RawJob | null | undefined): void {
+    if (!raw || !raw.id) return
+    const j = mapJob(raw)
+    const idx = state.jobs.findIndex((x) => x.id === j.id)
+    if (idx >= 0) state.jobs[idx] = j
+    else state.jobs.unshift(j)
+  }
+
+  async function createInstance(payload: CreateInstancePayload): Promise<ActionResult> {
     if (state.liveMode) {
       try {
         const body: Record<string, unknown> = {
@@ -1426,12 +1437,16 @@ export function createModAVDStore(): ModAVDStore {
           orientation: payload.orientation,
         }
         if (payload.diskMode === 'manual') body.data_partition_gb = Math.max(16, Math.round(payload.diskGb || 64))
-        await apiJson('POST', '/api/instances', body)
+        const rawJob = await apiJson<RawJob>('POST', '/api/instances', body)
+        upsertRawJob(rawJob)
         flashNotice(`已开始创建实例「${payload.title.trim() || `实例 ${stats.value.nextFreeIndex}`}」`)
+        return { ok: true }
       } catch (e) {
-        flashNotice(`新建实例失败：${errorMessage(e)}`)
+        const msg = errorMessage(e)
+        const advice = e instanceof ApiError ? e.advice : undefined
+        flashNotice(`新建实例失败：${msg}`)
+        return { ok: false, error: msg, advice }
       }
-      return
     }
     const nextIdx = stats.value.nextFreeIndex
     const consolePort = 20000 + nextIdx * 10
@@ -1456,10 +1471,14 @@ export function createModAVDStore(): ModAVDStore {
       proxy: { enabled: false, server: '', apps: [], health: 'off', summary: '' },
       disk: { usedGb: 0, freeGb: gb, totalGb: gb, low: false, warning: '' },
     })
+    return { ok: true }
   }
 
-  async function saveInstanceSettings(inst: Instance): Promise<void> {
-    if (!state.liveMode) return
+  async function saveInstanceSettings(inst: Instance): Promise<ActionResult> {
+    if (!state.liveMode) {
+      flashNotice(`演示模式：已保存「${inst.title}」的设置`)
+      return { ok: true }
+    }
     try {
       await apiJson('PATCH', `/api/instances/${inst.index}`, {
         title: inst.title,
@@ -1470,11 +1489,15 @@ export function createModAVDStore(): ModAVDStore {
         dpi: inst.config.dpiSetting || 0,
         orientation: inst.config.orientation,
         app_keepalive: inst.config.appKeepalive,
-        sound: inst.config.sound !== 'off',
+        sound: inst.config.sound,
       })
       flashNotice(`已保存「${inst.title}」的设置`)
+      return { ok: true }
     } catch (e) {
-      flashNotice(`保存设置失败：${errorMessage(e)}`)
+      const msg = errorMessage(e)
+      const advice = e instanceof ApiError ? e.advice : undefined
+      flashNotice(`保存设置失败：${msg}`)
+      return { ok: false, error: msg, advice }
     }
   }
 
@@ -1605,7 +1628,11 @@ export function createModAVDStore(): ModAVDStore {
 
   async function openRootFolder(): Promise<void> {
     if (!state.liveMode) return
-    try { await apiJson('POST', '/api/open', { what: 'root' }) } catch { /* ignore */ }
+    try {
+      await apiJson('POST', '/api/open', { what: 'root' })
+    } catch (e) {
+      flashNotice(`打开根目录失败：${errorMessage(e)}`)
+    }
   }
 
   // #382: Prefer backend /api/open homepage (opens system default browser), fallback to window.open if backend predates #262
@@ -1631,29 +1658,25 @@ export function createModAVDStore(): ModAVDStore {
     }
   }
 
-  async function collectDiagnostics(selectedIndexes?: number[]): Promise<void> {
+  async function collectDiagnostics(selectedIndexes?: number[]): Promise<ActionResult> {
     if (!state.liveMode) {
       const count = selectedIndexes ? selectedIndexes.length : state.instances.length
       flashNotice(`演示模式：已模拟收集 ${count} 台实例的问题包`)
-      return
+      return { ok: true }
     }
     try {
-      // Send {} on current main backend (if future #259 supports instances filter, retry gracefully)
       const body = selectedIndexes && selectedIndexes.length > 0 && selectedIndexes.length < state.instances.length
         ? { instances: selectedIndexes }
         : {}
-      try {
-        await apiJson('POST', '/api/diag/collect', body)
-      } catch {
-        if ('instances' in body) {
-          await apiJson('POST', '/api/diag/collect', {})
-        } else {
-          throw new Error('收集问题信息失败')
-        }
-      }
+      const rawJob = await apiJson<RawJob>('POST', '/api/diag/collect', body)
+      upsertRawJob(rawJob)
       flashNotice('已开始收集问题诊断包，可在问题反馈页或活动日志查看进度')
+      return { ok: true }
     } catch (e) {
-      flashNotice(`收集失败：${errorMessage(e)}`)
+      const msg = errorMessage(e)
+      const advice = e instanceof ApiError ? e.advice : undefined
+      flashNotice(`收集失败：${msg}`)
+      return { ok: false, error: msg, advice }
     }
   }
 
@@ -1695,7 +1718,7 @@ export function createModAVDStore(): ModAVDStore {
     try {
       const fd = new FormData()
       for (const f of files) fd.append('file', f, f.name)
-      await apiJson('POST', '/api/components/import-playstore', fd)
+      upsertRawJob(await apiJson<RawJob>('POST', '/api/components/import-playstore', fd))
       flashNotice(`已提交导入 ${files.length} 个 Google Play 商店文件，可在活动日志查看进度`)
       return true
     } catch (e) {
@@ -1712,35 +1735,38 @@ export function createModAVDStore(): ModAVDStore {
       return { ok: true }
     }
     try {
-      await apiJson('POST', `/api/instances/${inst.index}/playstore-install`, {})
+      upsertRawJob(await apiJson<RawJob>('POST', `/api/instances/${inst.index}/playstore-install`, {}))
       flashNotice(`已开始为「${inst.title}」补全 Google Play 商店，可在活动日志查看进度`)
       return { ok: true }
     } catch (e) {
       if (e instanceof ApiError && e.details?.reason === 'playstore_files_missing') {
         void apiJson<RawComponentsPayload>('GET', '/api/components').then(applyComponents).catch(() => {})
         flashNotice('尚未备齐 Google Play 商店的 5 个文件，请先下载或导入')
-        return { ok: false, missingFiles: true, error: e.message }
+        return { ok: false, missingFiles: true, error: e.message, advice: e.advice }
       }
       const msg = errorMessage(e)
+      const advice = e instanceof ApiError ? e.advice : undefined
       flashNotice(`补全 Google Play 商店失败：${msg}`)
-      return { ok: false, error: msg }
+      return { ok: false, error: msg, advice }
     }
   }
 
-  async function uninstallPlayStore(inst: Instance): Promise<boolean> {
+  async function uninstallPlayStore(inst: Instance): Promise<ActionResult> {
     if (!state.liveMode) {
       inst.playStore = false
       inst.playStorePartial = false
       flashNotice(`演示模式：已从「${inst.title}」移除 Google Play 商店`)
-      return true
+      return { ok: true }
     }
     try {
-      await apiJson('POST', `/api/instances/${inst.index}/playstore-uninstall`, {})
+      upsertRawJob(await apiJson<RawJob>('POST', `/api/instances/${inst.index}/playstore-uninstall`, {}))
       flashNotice(`已开始从「${inst.title}」移除 Google Play 商店，可在活动日志查看进度`)
-      return true
+      return { ok: true }
     } catch (e) {
-      flashNotice(`移除 Google Play 商店失败：${errorMessage(e)}`)
-      return false
+      const msg = errorMessage(e)
+      const advice = e instanceof ApiError ? e.advice : undefined
+      flashNotice(`移除 Google Play 商店失败：${msg}`)
+      return { ok: false, error: msg, advice }
     }
   }
 
@@ -1779,7 +1805,7 @@ export function createModAVDStore(): ModAVDStore {
       return true
     }
     try {
-      await apiJson('POST', '/api/components/fetch-ksu', {})
+      upsertRawJob(await apiJson<RawJob>('POST', '/api/components/fetch-ksu', {}))
       flashNotice('已开始下载并校验 KernelSU 组件，可在活动日志查看进度')
       return true
     } catch (e) {
@@ -1798,7 +1824,7 @@ export function createModAVDStore(): ModAVDStore {
     try {
       const fd = new FormData()
       for (const f of files) fd.append('file', f, f.name)
-      await apiJson('POST', '/api/components/import-ksu', fd)
+      upsertRawJob(await apiJson<RawJob>('POST', '/api/components/import-ksu', fd))
       flashNotice(`已提交导入 ${files.length} 个 KernelSU 组件文件，可在活动日志查看进度`)
       return true
     } catch (e) {
@@ -1815,35 +1841,38 @@ export function createModAVDStore(): ModAVDStore {
       return { ok: true }
     }
     try {
-      await apiJson('POST', `/api/instances/${inst.index}/ksu-install`, {})
+      upsertRawJob(await apiJson<RawJob>('POST', `/api/instances/${inst.index}/ksu-install`, {}))
       flashNotice(`已开始为「${inst.title}」启用 KernelSU，可在活动日志查看进度`)
       return { ok: true }
     } catch (e) {
       if (e instanceof ApiError && e.details?.reason === 'kernelsu_files_missing') {
         void apiJson<RawComponentsPayload>('GET', '/api/components').then(applyComponents).catch(() => {})
         flashNotice('尚未备齐 KernelSU 的 5 个组件文件，请先下载或导入')
-        return { ok: false, missingFiles: true, error: e.message }
+        return { ok: false, missingFiles: true, error: e.message, advice: e.advice }
       }
       const msg = errorMessage(e)
+      const advice = e instanceof ApiError ? e.advice : undefined
       flashNotice(`启用 KernelSU 失败：${msg}`)
-      return { ok: false, error: msg }
+      return { ok: false, error: msg, advice }
     }
   }
 
-  async function uninstallKernelSU(inst: Instance, purge: boolean): Promise<boolean> {
+  async function uninstallKernelSU(inst: Instance, purge: boolean): Promise<ActionResult> {
     if (!state.liveMode) {
       inst.kernelsu = false
       inst.kernelsuPartial = false
       flashNotice(`演示模式：已为「${inst.title}」移除 KernelSU`)
-      return true
+      return { ok: true }
     }
     try {
-      await apiJson('POST', `/api/instances/${inst.index}/ksu-uninstall`, { purge })
+      upsertRawJob(await apiJson<RawJob>('POST', `/api/instances/${inst.index}/ksu-uninstall`, { purge }))
       flashNotice(`已开始为「${inst.title}」移除 KernelSU，可在活动日志查看进度`)
-      return true
+      return { ok: true }
     } catch (e) {
-      flashNotice(`移除 KernelSU 失败：${errorMessage(e)}`)
-      return false
+      const msg = errorMessage(e)
+      const advice = e instanceof ApiError ? e.advice : undefined
+      flashNotice(`移除 KernelSU 失败：${msg}`)
+      return { ok: false, error: msg, advice }
     }
   }
 
@@ -1862,8 +1891,8 @@ export function createModAVDStore(): ModAVDStore {
     return Array.isArray(res?.modules) ? res.modules : []
   }
 
-  async function installKernelSUModules(inst: Instance, files: File[]): Promise<boolean> {
-    if (!files.length) return false
+  async function installKernelSUModules(inst: Instance, files: File[]): Promise<ActionResult> {
+    if (!files.length) return { ok: false, error: '未选择模块文件' }
     if (!state.liveMode) {
       const list = demoKsuModules[inst.index] || (demoKsuModules[inst.index] = [])
       for (const f of files) {
@@ -1873,35 +1902,39 @@ export function createModAVDStore(): ModAVDStore {
         }
       }
       flashNotice(`演示模式：已向「${inst.title}」导入 ${files.length} 个 KernelSU 模块`)
-      return true
+      return { ok: true }
     }
     try {
       const fd = new FormData()
       for (const f of files) fd.append('file', f, f.name)
-      await apiJson('POST', `/api/instances/${inst.index}/ksu-modules/install`, fd)
+      upsertRawJob(await apiJson<RawJob>('POST', `/api/instances/${inst.index}/ksu-modules/install`, fd))
       flashNotice(`正在向「${inst.title}」刷入 ${files.length} 个 KernelSU 模块并冷启动生效`)
-      return true
+      return { ok: true }
     } catch (e) {
-      flashNotice(`导入 KernelSU 模块失败：${errorMessage(e)}`)
-      return false
+      const msg = errorMessage(e)
+      const advice = e instanceof ApiError ? e.advice : undefined
+      flashNotice(`导入 KernelSU 模块失败：${msg}`)
+      return { ok: false, error: msg, advice }
     }
   }
 
-  async function removeKernelSUModule(inst: Instance, id: string): Promise<boolean> {
-    if (!id) return false
+  async function removeKernelSUModule(inst: Instance, id: string): Promise<ActionResult> {
+    if (!id) return { ok: false, error: '缺少模块 ID' }
     if (!state.liveMode) {
       const list = demoKsuModules[inst.index]
       if (list) demoKsuModules[inst.index] = list.filter((m) => m.id !== id)
       flashNotice(`演示模式：已移除模块 ${id}`)
-      return true
+      return { ok: true }
     }
     try {
-      await apiJson('POST', `/api/instances/${inst.index}/ksu-modules/remove`, { id })
+      upsertRawJob(await apiJson<RawJob>('POST', `/api/instances/${inst.index}/ksu-modules/remove`, { id }))
       flashNotice(`已开始从「${inst.title}」移除模块 ${id}`)
-      return true
+      return { ok: true }
     } catch (e) {
-      flashNotice(`移除 KernelSU 模块失败：${errorMessage(e)}`)
-      return false
+      const msg = errorMessage(e)
+      const advice = e instanceof ApiError ? e.advice : undefined
+      flashNotice(`移除 KernelSU 模块失败：${msg}`)
+      return { ok: false, error: msg, advice }
     }
   }
 
@@ -1938,11 +1971,18 @@ export function createModAVDStore(): ModAVDStore {
     if (source === 'custom') {
       for (const u of mirrorUrls) q.append('mirror_urls', u)
     }
-    const res = await apiJson<{ text?: string; source?: string; sha256?: string }>('GET', `/api/components/license?${q.toString()}`)
+    const res = await apiJson<{
+      license?: string
+      license_source?: string
+      license_sha256?: string
+      text?: string
+      source?: string
+      sha256?: string
+    }>('GET', `/api/components/license?${q.toString()}`)
     return {
-      text: res?.text || '',
-      source: res?.source || source,
-      sha256: res?.sha256 || '',
+      text: res?.license || res?.text || '',
+      source: res?.license_source || res?.source || source,
+      sha256: res?.license_sha256 || res?.sha256 || '',
     }
   }
 
@@ -1959,7 +1999,7 @@ export function createModAVDStore(): ModAVDStore {
       play_store: payload.playStore,
     }
     if (payload.source === 'custom') body.mirror_urls = payload.mirrorUrls
-    await apiJson('POST', '/api/components/fetch', body)
+    upsertRawJob(await apiJson<RawJob>('POST', '/api/components/fetch', body))
     flashNotice('已开始下载并补全组件，可在活动日志查看进度')
   }
 

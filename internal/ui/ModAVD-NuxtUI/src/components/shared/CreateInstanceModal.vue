@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import type { CreateInstancePayload, ModAVDStore, Orientation } from '../../data/store'
 
 const props = withDefaults(defineProps<{
@@ -11,8 +11,19 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
-  create: [payload: CreateInstancePayload]
 }>()
+
+const submitting = ref(false)
+const errorMsg = ref('')
+const errorAdvice = ref('')
+
+watch(() => props.open, (val) => {
+  if (val) {
+    submitting.value = false
+    errorMsg.value = ''
+    errorAdvice.value = ''
+  }
+})
 
 const form = reactive<CreateInstancePayload>({
   title: '',
@@ -82,10 +93,23 @@ const vulkanBadge = computed<{ text: string; color: 'primary' | 'warning' | 'neu
   return { text: '正在探测显卡…', color: 'neutral' }
 })
 
-function submit(): void {
-  emit('create', { ...form })
-  form.title = ''
-  emit('update:open', false)
+async function submit(): Promise<void> {
+  if (submitting.value) return
+  submitting.value = true
+  errorMsg.value = ''
+  errorAdvice.value = ''
+  try {
+    const res = await props.store.createInstance({ ...form })
+    if (res.ok) {
+      form.title = ''
+      emit('update:open', false)
+    } else {
+      errorMsg.value = res.error || '新建实例失败'
+      errorAdvice.value = res.advice || ''
+    }
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -95,8 +119,8 @@ function submit(): void {
     title="新建模拟器实例"
     description="语言与时区将按宿主机自动初始化一次，之后可在安卓系统内自由修改。"
     :ui="{
-      overlay: 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs',
-      content: 'z-50 sm:max-w-2xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
+      overlay: 'fixed inset-0 z-60 bg-black/55 backdrop-blur-xs',
+      content: 'z-[61] sm:max-w-2xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
     }"
     @update:open="emit('update:open', $event)"
   >
@@ -200,6 +224,14 @@ function submit(): void {
             </div>
           </div>
         </div>
+        <div
+          v-if="errorMsg"
+          role="alert"
+          class="space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
+        >
+          <p class="font-medium">{{ errorMsg }}</p>
+          <p v-if="errorAdvice" class="text-[11px] opacity-90">建议：{{ errorAdvice }}</p>
+        </div>
       </div>
     </template>
 
@@ -209,8 +241,8 @@ function submit(): void {
           将分配 ADB 端口 <code class="font-mono text-(--ui-text)">127.0.0.1:{{ store.stats.value.nextAdbPort }}</code> · 创建后自动初始化
         </span>
         <div class="flex items-center gap-2">
-          <UButton color="neutral" variant="ghost" label="取消" @click="emit('update:open', false)" />
-          <UButton color="primary" icon="i-lucide-sparkles" label="立即创建实例" @click="submit" />
+          <UButton color="neutral" variant="ghost" label="取消" :disabled="submitting" @click="emit('update:open', false)" />
+          <UButton color="primary" icon="i-lucide-sparkles" label="立即创建实例" :loading="submitting" @click="submit" />
         </div>
       </div>
     </template>

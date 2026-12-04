@@ -160,13 +160,12 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
     />
 
     <!-- Shared Opaque Interactive Modals -->
-    <CreateInstanceModal v-model:open="createOpen" :store="store" @create="store.createInstance" />
+    <CreateInstanceModal v-model:open="createOpen" :store="store" />
     <InstanceSettingsModal
       v-if="settingsTarget"
       v-model:open="settingsOpen"
       :instance="settingsTarget"
       :store="store"
-      @save="store.saveInstanceSettings(settingsTarget)"
       @open-feature="openFeatureModal"
       @open-ksu-modules="openKsuModules"
     />
@@ -202,11 +201,11 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       :preselect-index="collectPreselectIndex"
     />
 
-    <!-- Live Notice Pill (z-[110] stays visible above z-50 modals and z-100 poppers) -->
+    <!-- Live Notice Pill (z-[120] stays strictly above z-60/z-[61] modals and z-[100] poppers) -->
     <div
       v-if="store.state.notice"
       role="status"
-      class="pointer-events-auto fixed top-18 right-6 z-[110] max-w-md rounded-xl border border-(--ui-border-accented) bg-(--ui-bg-elevated) px-4 py-2.5 text-xs font-medium text-(--ui-text-highlighted) shadow-xl"
+      class="pointer-events-auto fixed top-18 right-6 z-[120] max-w-md rounded-xl border border-(--ui-border-accented) bg-(--ui-bg-elevated) px-4 py-2.5 text-xs font-medium text-(--ui-text-highlighted) shadow-xl"
     >
       {{ store.state.notice }}
     </div>

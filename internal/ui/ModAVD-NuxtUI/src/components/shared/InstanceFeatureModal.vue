@@ -19,12 +19,16 @@ const emit = defineEmits<{
 
 const purge = ref(false)
 const busy = ref(false)
+const actionError = ref('')
+const actionAdvice = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 
 watch(open, (val) => {
   if (val) {
     purge.value = false
     busy.value = false
+    actionError.value = ''
+    actionAdvice.value = ''
     if (props.action === 'install') {
       void props.store.refreshCheck(false)
     }
@@ -96,23 +100,21 @@ async function onImportFilesChange(e: Event): Promise<void> {
 async function onSubmit(): Promise<void> {
   if (!props.instance || busy.value) return
   busy.value = true
+  actionError.value = ''
+  actionAdvice.value = ''
   try {
-    if (isPlayStore.value) {
-      if (isInstall.value) {
-        const res = await props.store.installPlayStore(props.instance)
-        if (res.ok) open.value = false
-      } else {
-        const ok = await props.store.uninstallPlayStore(props.instance)
-        if (ok) open.value = false
-      }
+    const res = isPlayStore.value
+      ? (isInstall.value
+          ? await props.store.installPlayStore(props.instance)
+          : await props.store.uninstallPlayStore(props.instance))
+      : (isInstall.value
+          ? await props.store.installKernelSU(props.instance)
+          : await props.store.uninstallKernelSU(props.instance, purge.value))
+    if (res.ok) {
+      open.value = false
     } else {
-      if (isInstall.value) {
-        const res = await props.store.installKernelSU(props.instance)
-        if (res.ok) open.value = false
-      } else {
-        const ok = await props.store.uninstallKernelSU(props.instance, purge.value)
-        if (ok) open.value = false
-      }
+      actionError.value = res.error || '操作未成功'
+      actionAdvice.value = res.advice || ''
     }
   } finally {
     busy.value = false
@@ -126,8 +128,8 @@ async function onSubmit(): Promise<void> {
     :title="modalTitle"
     :description="instance ? `目标实例：${instance.title}（#${instance.index}）` : ''"
     :ui="{
-      overlay: 'z-50 bg-black/55 backdrop-blur-xs',
-      content: 'z-50 sm:max-w-lg bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
+      overlay: 'fixed inset-0 z-60 bg-black/55 backdrop-blur-xs',
+      content: 'z-[61] sm:max-w-lg bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
     }"
   >
     <template #body>
@@ -241,6 +243,15 @@ async function onSubmit(): Promise<void> {
             <span class="text-[11px] text-(--ui-text-muted)">保留共享模块目录；不勾选则仅恢复原版启动。</span>
           </span>
         </label>
+
+        <div
+          v-if="actionError"
+          role="alert"
+          class="space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300"
+        >
+          <p class="font-medium">{{ actionError }}</p>
+          <p v-if="actionAdvice" class="text-[11px] opacity-90">建议：{{ actionAdvice }}</p>
+        </div>
 
         <!-- Unified info note box -->
         <div class="flex items-start gap-2 rounded-xl border border-(--ui-border) bg-(--ui-bg-muted)/60 p-3 text-[11px]">

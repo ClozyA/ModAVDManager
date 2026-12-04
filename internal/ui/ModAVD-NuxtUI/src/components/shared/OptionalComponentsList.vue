@@ -18,6 +18,12 @@ const ksuInput = ref<HTMLInputElement | null>(null)
 const ps = computed(() => props.store.state.playStore)
 const ksu = computed(() => props.store.state.kernelsu)
 const hasAny = computed(() => Boolean(ps.value || ksu.value))
+const psImportJob = computed(() =>
+  props.store.state.jobs.find((j) => (j.kind === 'playstore-import' || j.kind === 'components') && j.state === 'running') || null,
+)
+const ksuImportJob = computed(() =>
+  props.store.state.jobs.find((j) => j.kind === 'ksu-import' && j.state === 'running') || null,
+)
 
 function toggle(id: 'playstore' | 'kernelsu'): void {
   expandedId.value = expandedId.value === id ? null : id
@@ -120,6 +126,14 @@ async function onKsuFiles(e: Event): Promise<void> {
             </UBadge>
           </div>
 
+          <div v-if="psImportJob" class="space-y-1.5 rounded-lg border border-(--ui-border) bg-(--ui-bg-elevated)/70 p-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="truncate text-(--ui-text-toned)">{{ psImportJob.message || '正在处理 Google Play 商店组件…' }}</span>
+              <UButton size="xs" color="neutral" variant="ghost" label="取消" @click="store.cancelJob(psImportJob.id)" />
+            </div>
+            <UProgress :model-value="psImportJob.progress || undefined" color="primary" size="xs" />
+          </div>
+
           <div class="flex flex-wrap items-center gap-2 pt-0.5">
             <UButton
               size="xs"
@@ -127,7 +141,7 @@ async function onKsuFiles(e: Event): Promise<void> {
               :variant="ps.ready ? 'soft' : 'solid'"
               icon="i-lucide-download"
               label="下载…"
-              :disabled="busyId !== null"
+              :disabled="busyId !== null || Boolean(psImportJob)"
               @click="emit('open-components-fetch', true)"
             />
             <UButton
@@ -137,6 +151,7 @@ async function onKsuFiles(e: Event): Promise<void> {
               icon="i-lucide-folder-up"
               label="使用我自己的文件…"
               :loading="busyId === 'playstore'"
+              :disabled="Boolean(psImportJob)"
               @click="pickPlayStoreFiles"
             />
             <input
@@ -198,6 +213,14 @@ async function onKsuFiles(e: Event): Promise<void> {
             </UBadge>
           </div>
 
+          <div v-if="ksuImportJob" class="space-y-1.5 rounded-lg border border-(--ui-border) bg-(--ui-bg-elevated)/70 p-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="truncate text-(--ui-text-toned)">{{ ksuImportJob.message || '正在准备 KernelSU 组件…' }}</span>
+              <UButton size="xs" color="neutral" variant="ghost" label="取消" @click="store.cancelJob(ksuImportJob.id)" />
+            </div>
+            <UProgress :model-value="ksuImportJob.progress || undefined" color="primary" size="xs" />
+          </div>
+
           <div class="flex flex-wrap items-center gap-2 pt-0.5">
             <UButton
               v-if="ksu.downloadAvailable"
@@ -206,7 +229,8 @@ async function onKsuFiles(e: Event): Promise<void> {
               :variant="ksu.ready ? 'soft' : 'solid'"
               icon="i-lucide-download"
               label="下载…"
-              :loading="busyId === 'kernelsu'"
+              :loading="busyId === 'kernelsu' || Boolean(ksuImportJob)"
+              :disabled="Boolean(ksuImportJob)"
               @click="onFetchKsu"
             />
             <UButton
@@ -215,7 +239,7 @@ async function onKsuFiles(e: Event): Promise<void> {
               variant="soft"
               icon="i-lucide-folder-up"
               label="使用我自己的文件…"
-              :disabled="busyId !== null"
+              :disabled="busyId !== null || Boolean(ksuImportJob)"
               @click="pickKsuFiles"
             />
             <input

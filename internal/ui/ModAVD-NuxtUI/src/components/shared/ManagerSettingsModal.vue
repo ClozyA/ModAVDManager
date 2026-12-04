@@ -116,8 +116,8 @@ function onSelectLanguage(val: unknown): void {
     title="设置"
     description="排障与电脑检查已统一至顶栏「问题反馈」入口；组件下载源请在补全组件时选择。"
     :ui="{
-      overlay: 'fixed inset-0 z-50 bg-black/55 backdrop-blur-xs',
-      content: 'z-50 sm:max-w-xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
+      overlay: 'fixed inset-0 z-60 bg-black/55 backdrop-blur-xs',
+      content: 'z-[61] sm:max-w-xl bg-(--ui-bg-elevated) ring-1 ring-(--ui-border-accented) shadow-2xl',
     }"
     @update:open="emit('update:open', $event)"
   >
