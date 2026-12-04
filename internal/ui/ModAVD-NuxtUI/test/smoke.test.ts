@@ -47,18 +47,37 @@ test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and 
     }
   }
 
-  // Verify #315 (G badge), KernelSU badge, #305 (no GLES 3.2 on card), #376 (ADB copy notice), Card/List switch
+  // Verify #315 (G badge), KernelSU badge, #305 (no GLES 3.2 on card), #376/#435 (robot ADB copy notice), #427 (live screen viewer), Card/List switch
   await page.goto(`${baseUrl}?design=v1&theme=light&mock=1`)
   assert.ok(await page.locator('[aria-label="已装 Google Play 商店"]').first().isVisible())
   assert.ok(await page.locator('[aria-label="已启用 KernelSU"]').first().isVisible())
   assert.equal(await page.getByText('GLES 3.2').count(), 0)
   await page.locator('[aria-label="复制 ADB 地址 127.0.0.1:20001"]').click()
   await page.getByText('已复制 127.0.0.1:20001').waitFor()
+
+  // #435 + #427: click online card preview opens live ScreenViewerModal with adjustable 2-30 FPS (default 15)
+  await page.locator('article [role="button"][aria-label*="实时画面"]').first().click()
+  const viewerDlg = page.getByRole('dialog')
+  await viewerDlg.waitFor()
+  const fpsSlider = viewerDlg.locator('input[type="range"]')
+  assert.equal(await fpsSlider.inputValue(), '15')
+  assert.equal(await fpsSlider.getAttribute('min'), '2')
+  assert.equal(await fpsSlider.getAttribute('max'), '30')
+  await viewerDlg.getByRole('button', { name: '返回' }).waitFor()
+  await page.keyboard.press('Escape')
+  await viewerDlg.waitFor({ state: 'hidden' })
+
+  // #435: list view keeps explicit 画面 / 关机 / 设置 buttons
   await page.getByRole('button', { name: '列表' }).click()
+  await page.getByRole('button', { name: '画面' }).first().waitFor()
+  await page.getByRole('button', { name: '关机' }).first().waitFor()
   await page.getByRole('button', { name: '卡片' }).click()
 
-  // Verify unified Play Store + KernelSU items in instance dropdown menu
+  // Verify #432 (整理磁盘 instead of 回收磁盘空间), #435 (关机 in ⋯), and unified Play Store + KernelSU items
   await page.locator('article button[aria-haspopup="menu"]').first().click()
+  await page.getByRole('menuitem', { name: '整理磁盘' }).waitFor()
+  await page.getByRole('menuitem', { name: '关机', exact: true }).waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: '回收磁盘空间' }).count(), 0)
   await page.getByRole('menuitem', { name: '移除 Google Play 商店…' }).waitFor()
   await page.getByRole('menuitem', { name: '导入 KernelSU 模块…' }).click()
   const ksuModDlg = page.getByRole('dialog', { name: 'KernelSU 模块管理' })
@@ -96,11 +115,17 @@ test('renders V1 normal and V1 liquid glass with UI/UX interactions offline and 
   await page.keyboard.press('Escape')
   await collectDlg.waitFor({ state: 'hidden' })
 
+  // Verify #428 concise Settings modal + source toggle (CDK only on Mirror 酱) + toast z-index above dialog
   await page.goto(`${baseUrl}?design=v1&theme=dark&mock=1&open=update`)
   const settingsDlg = page.getByRole('dialog', { name: '设置' })
   await settingsDlg.waitFor()
-  // Verify toast notice stays above modal overlay when clicking update check inside an open modal
-  await settingsDlg.getByRole('button', { name: '检查' }).click()
+  await settingsDlg.getByText('当前版本').waitFor()
+  await settingsDlg.getByText('最新版本').waitFor()
+  assert.equal(await settingsDlg.locator('input[type="password"]').count(), 0)
+  await settingsDlg.getByRole('button', { name: 'Mirror 酱' }).click()
+  await settingsDlg.locator('input[type="password"]').waitFor()
+  await settingsDlg.getByRole('button', { name: 'GitHub' }).click()
+  await settingsDlg.getByRole('button', { name: '检查更新' }).click()
   const notice = page.locator('[role="status"]').first()
   await notice.waitFor()
   const noticeZ = await notice.evaluate((el) => Number(getComputedStyle(el).zIndex))

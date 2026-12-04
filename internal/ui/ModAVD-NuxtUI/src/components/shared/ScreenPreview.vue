@@ -14,9 +14,23 @@ interface ScenePalette {
 const props = withDefaults(defineProps<{
   instance: Instance
   compact?: boolean
+  clickable?: boolean
 }>(), {
   compact: false,
+  clickable: false,
 })
+
+const emit = defineEmits<{
+  activate: []
+}>()
+
+const canActivate = computed(() =>
+  props.clickable && (props.instance.status === 'online' || props.instance.status === 'offline'),
+)
+
+function onSurfaceClick(): void {
+  if (canActivate.value) emit('activate')
+}
 
 const paletteMap: Record<Exclude<SceneKey, ''>, ScenePalette> = {
   arknights: { bg1: '#0f172a', bg2: '#1e293b', accent: '#38bdf8', accent2: '#f97316', hud: 'PRTS AUTO · 1-7' },
@@ -59,7 +73,16 @@ const refreshLabel = computed(() => {
 </script>
 
 <template>
-  <div class="relative aspect-video w-full overflow-hidden select-none">
+  <div
+    class="group/screen relative aspect-video w-full overflow-hidden select-none"
+    :class="canActivate ? 'cursor-pointer' : ''"
+    :role="canActivate ? 'button' : undefined"
+    :tabindex="canActivate ? 0 : undefined"
+    :aria-label="canActivate ? (instance.status === 'online' ? `打开 ${instance.title} 实时画面` : `开机 ${instance.title}`) : undefined"
+    @click="onSurfaceClick"
+    @keydown.enter.prevent="onSurfaceClick"
+    @keydown.space.prevent="onSurfaceClick"
+  >
     <!-- Online: Live real screenshot from Go backend, or stylized SVG ONLY in mock mode -->
     <template v-if="instance.status === 'online'">
       <div
@@ -178,6 +201,16 @@ const refreshLabel = computed(() => {
         </span>
         <span class="font-mono">{{ refreshLabel }}</span>
       </div>
+
+      <!-- #435: Hover monitor icon overlay (no text label) to open live viewer -->
+      <div
+        v-if="canActivate"
+        class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 opacity-0 transition-all duration-150 group-hover/screen:bg-black/28 group-hover/screen:opacity-100"
+      >
+        <span class="flex size-11 items-center justify-center rounded-full bg-black/65 text-white shadow-lg ring-1 ring-white/25 backdrop-blur-xs">
+          <UIcon name="i-lucide-monitor" class="size-5" />
+        </span>
+      </div>
     </template>
 
     <!-- Starting / Creating: Real backend progress (#383) -->
@@ -204,22 +237,22 @@ const refreshLabel = computed(() => {
       </div>
     </template>
 
-    <!-- Offline: Portrait phone outline (#365) or Landscape standby tile -->
+    <!-- Offline: #435 clean power icon inside standby tile / portrait outline (no "点按开机" text fluff) -->
     <template v-else>
-      <div class="relative flex h-full w-full flex-col items-center justify-center bg-(--ui-bg-muted) text-(--ui-text-muted)">
+      <div class="relative flex h-full w-full flex-col items-center justify-center bg-(--ui-bg-muted) text-(--ui-text-muted) transition-colors group-hover/screen:bg-(--ui-bg-accented)/50">
         <DotPattern :size="18" :radius="1.15" />
         <div
           v-if="isPortraitConfig"
-          class="relative z-10 flex h-28 w-16 flex-col items-center justify-center gap-1 rounded-xl border-2 border-(--ui-border-accented) bg-(--ui-bg-elevated)/90 shadow-xs"
+          class="relative z-10 flex h-28 w-16 flex-col items-center justify-center gap-1 rounded-xl border-2 border-(--ui-border-accented) bg-(--ui-bg-elevated)/90 shadow-xs transition-all group-hover/screen:border-(--ui-primary) group-hover/screen:text-(--ui-primary)"
         >
-          <span class="font-mono text-sm font-bold text-(--ui-text-highlighted)">{{ instance.index }}</span>
+          <UIcon name="i-lucide-power" class="size-5" />
           <span class="text-[9px] text-(--ui-text-muted)">竖屏</span>
         </div>
-        <div v-else class="relative z-10 flex flex-col items-center gap-1.5">
-          <div class="flex size-10 items-center justify-center rounded-xl border border-(--ui-border-accented) bg-(--ui-bg-elevated)/90 font-mono text-sm font-bold text-(--ui-text-highlighted) shadow-xs">
-            {{ instance.index }}
-          </div>
-          <span v-if="!compact" class="text-[11px] font-medium text-(--ui-text-muted)">已关机 · 点击开机启动画面</span>
+        <div
+          v-else
+          class="relative z-10 flex size-11 items-center justify-center rounded-xl border border-(--ui-border-accented) bg-(--ui-bg-elevated)/90 shadow-xs transition-all group-hover/screen:border-(--ui-primary) group-hover/screen:text-(--ui-primary)"
+        >
+          <UIcon name="i-lucide-power" class="size-5" />
         </div>
       </div>
     </template>

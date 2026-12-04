@@ -7,6 +7,7 @@ import InstanceFeatureModal, { type FeatureAction, type FeatureKind } from './co
 import InstanceSettingsModal from './components/shared/InstanceSettingsModal.vue'
 import KernelSUModulesModal from './components/shared/KernelSUModulesModal.vue'
 import ManagerSettingsModal from './components/shared/ManagerSettingsModal.vue'
+import ScreenViewerModal from './components/shared/ScreenViewerModal.vue'
 import { createModAVDStore, type ActiveView, type DesignVariant, type Instance } from './data/store'
 import V1Atelier from './designs/v1/V1Atelier.vue'
 import V1LiquidGlass from './designs/v1/V1LiquidGlass.vue'
@@ -58,6 +59,8 @@ const featureModalAction = ref<FeatureAction>('install')
 const featureModalTarget = ref<Instance | null>(null)
 const ksuModulesOpen = ref<boolean>(false)
 const ksuModulesTarget = ref<Instance | null>(null)
+const viewerOpen = ref<boolean>(false)
+const viewerTarget = ref<Instance | null>(null)
 
 const store = createModAVDStore()
 const settingsTarget = ref<Instance | null>(store.state.instances[0] ?? null)
@@ -82,6 +85,7 @@ watchEffect(() => {
     || collectOpen.value
     || featureModalOpen.value
     || ksuModulesOpen.value
+    || viewerOpen.value
   store.setShotsPaused(anyModal)
 })
 
@@ -120,6 +124,11 @@ function openKsuModules(inst: Instance): void {
   ksuModulesOpen.value = true
 }
 
+function openViewer(inst: Instance): void {
+  viewerTarget.value = inst
+  viewerOpen.value = true
+}
+
 const designOptions: Array<{ id: DesignVariant; label: string }> = [
   { id: 'v1', label: '普通版' },
   { id: 'v1-glass', label: '液态玻璃版' },
@@ -142,6 +151,7 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @open-collect="openCollect"
       @open-feature="openFeatureModal"
       @open-ksu-modules="openKsuModules"
+      @open-viewer="openViewer"
     />
     <V1LiquidGlass
       v-else
@@ -157,6 +167,7 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
       @open-collect="openCollect"
       @open-feature="openFeatureModal"
       @open-ksu-modules="openKsuModules"
+      @open-viewer="openViewer"
     />
 
     <!-- Shared Opaque Interactive Modals -->
@@ -180,6 +191,11 @@ const designOptions: Array<{ id: DesignVariant; label: string }> = [
     <KernelSUModulesModal
       v-model:open="ksuModulesOpen"
       :instance="ksuModulesTarget"
+      :store="store"
+    />
+    <ScreenViewerModal
+      v-model:open="viewerOpen"
+      :instance="viewerTarget"
       :store="store"
     />
     <ManagerSettingsModal

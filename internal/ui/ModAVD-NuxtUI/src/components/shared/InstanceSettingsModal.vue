@@ -259,15 +259,18 @@ const diskPercent = computed(() => {
               <span class="font-mono text-(--ui-text-muted)">{{ instance.disk.usedGb }} GB / {{ instance.disk.totalGb }} GB</span>
             </div>
             <UProgress class="mt-2" :model-value="diskPercent" :color="instance.disk.low ? 'warning' : 'primary'" />
-            <div class="mt-3">
+            <div class="mt-3 flex items-center gap-2">
               <UButton
                 color="neutral"
                 variant="soft"
                 icon="i-lucide-hard-drive"
-                label="回收空闲磁盘空间 (fstrim)"
+                label="整理磁盘"
                 size="xs"
-                @click="store.trimDisk(instance)"
+                :disabled="instance.status !== 'offline'"
+                :title="instance.status !== 'offline' ? '关机后可用' : '回收并压缩未使用的虚拟磁盘空间'"
+                @click="store.compactDisk(instance)"
               />
+              <span v-if="instance.status !== 'offline'" class="text-[11px] text-(--ui-text-muted)">关机后可用</span>
             </div>
           </div>
 

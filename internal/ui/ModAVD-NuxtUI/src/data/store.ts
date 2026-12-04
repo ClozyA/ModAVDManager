@@ -340,6 +340,9 @@ export interface ModAVDStore {
   collectDiagnostics: (selectedIndexes?: number[]) => Promise<ActionResult>
   copyReportConfig: () => Promise<void>
   trimDisk: (inst: Instance) => Promise<void>
+  compactDisk: (inst: Instance) => Promise<void>
+  sendInputTap: (inst: Instance, x: number, y: number) => Promise<void>
+  sendInputKey: (inst: Instance, key: 'back' | 'home' | 'recents') => Promise<void>
   getComponentSource: () => Promise<ComponentSourceState>
   saveComponentSource: (source: ComponentSource, mirrorUrls: string[]) => Promise<ComponentSourceState>
   getComponentLicense: (source: ComponentSource, mirrorUrls: string[]) => Promise<ComponentLicenseInfo>
@@ -1705,6 +1708,37 @@ export function createModAVDStore(): ModAVDStore {
     }
   }
 
+  async function compactDisk(inst: Instance): Promise<void> {
+    if (!state.liveMode) {
+      flashNotice(`演示模式：已对「${inst.title}」发起整理磁盘`)
+      return
+    }
+    try {
+      upsertRawJob(await apiJson<RawJob>('POST', `/api/instances/${inst.index}/disk-compact`, {}))
+      flashNotice(`已对「${inst.title}」发起整理磁盘，可在活动日志查看进度`)
+    } catch (e) {
+      flashNotice(`整理磁盘失败：${errorMessage(e)}`)
+    }
+  }
+
+  async function sendInputTap(inst: Instance, x: number, y: number): Promise<void> {
+    if (!state.liveMode) return
+    try {
+      await apiJson('POST', `/api/instances/${inst.index}/input`, { type: 'tap', x, y })
+    } catch (e) {
+      flashNotice(`发送点击失败：${errorMessage(e)}`)
+    }
+  }
+
+  async function sendInputKey(inst: Instance, key: 'back' | 'home' | 'recents'): Promise<void> {
+    if (!state.liveMode) return
+    try {
+      await apiJson('POST', `/api/instances/${inst.index}/input`, { type: 'key', key })
+    } catch (e) {
+      flashNotice(`发送按键失败：${errorMessage(e)}`)
+    }
+  }
+
   async function importPlayStore(files: File[]): Promise<boolean> {
     if (!files.length) return false
     if (!state.liveMode) {
@@ -2047,6 +2081,9 @@ export function createModAVDStore(): ModAVDStore {
     collectDiagnostics,
     copyReportConfig,
     trimDisk,
+    compactDisk,
+    sendInputTap,
+    sendInputKey,
     getComponentSource,
     saveComponentSource,
     getComponentLicense,

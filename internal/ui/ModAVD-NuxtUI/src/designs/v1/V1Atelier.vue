@@ -33,11 +33,12 @@ const emit = defineEmits<{
   'open-collect': [preselect: number | null]
   'open-feature': [inst: Instance, feature: FeatureKind, action: FeatureAction]
   'open-ksu-modules': [inst: Instance]
+  'open-viewer': [inst: Instance]
 }>()
 
 const {
   state, stats, filteredInstances, flashNotice, setViewMode,
-  refreshCheck, togglePower, openRootFolder, openHomepage, openCollectFolder, copyReportConfig, trimDisk, copyGsfId, formatUptime,
+  refreshCheck, togglePower, openRootFolder, openHomepage, openCollectFolder, copyReportConfig, compactDisk, copyGsfId, formatUptime,
 } = props.store
 
 const copiedIndex = ref(-1)
@@ -160,6 +161,20 @@ const coreComponents = computed(() =>
   state.components.filter((c) => c.id !== 'play-store' && c.id !== 'playstore' && c.id !== 'kernelsu'),
 )
 
+function onCardScreenActivate(inst: Instance): void {
+  if (inst.status === 'online') {
+    emit('open-viewer', inst)
+    return
+  }
+  if (inst.status === 'offline') {
+    if (stats.value.blockingFailedCount > 0) {
+      emit('update:activeView', 'diagnostics')
+      return
+    }
+    void togglePower(inst)
+  }
+}
+
 function menuItems(inst: Instance): DropdownMenuItem[][] {
   const playStoreItems: DropdownMenuItem[] = inst.playStore
     ? [
@@ -188,26 +203,42 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
           ? [{ label: '移除 KernelSU…', icon: 'i-lucide-x', onSelect: () => emit('open-feature', inst, 'ksu', 'uninstall') }]
           : []),
       ]
+  const powerItems: DropdownMenuItem[] = [
+    ...(inst.status === 'online' || inst.status === 'starting'
+      ? [
+          {
+            label: '关机',
+            icon: 'i-lucide-power',
+            onSelect: () => { void togglePower(inst, false) },
+          } satisfies DropdownMenuItem,
+        ]
+      : []),
+    // #370: force stop warning hint + detailed hover title
+    {
+      label: '强制关机',
+      description: '除非卡死，不建议用',
+      title: '不等安卓关机，直接结束模拟器；关机后写的数据可能丢，下次开机可能多做一遍磁盘检查',
+      icon: 'i-lucide-zap',
+      color: 'error',
+      onSelect: () => { void togglePower(inst, true) },
+    },
+  ]
   return [
     [
       // #369: gear icon for settings
       { label: '实例设置…', icon: 'i-lucide-settings', onSelect: () => emit('open-settings', inst) },
-      { label: '回收磁盘空间', icon: 'i-lucide-hard-drive', onSelect: () => { void trimDisk(inst) } },
+      // #432: replace disk-trim with offline-only disk-compact
+      {
+        label: '整理磁盘',
+        icon: 'i-lucide-hard-drive',
+        disabled: inst.status !== 'offline',
+        onSelect: () => { void compactDisk(inst) },
+      },
       // #316: Per-instance collect diagnostics shortcut
       { label: '收集问题信息…', icon: 'i-lucide-bug', onSelect: () => emit('open-collect', inst.index) },
     ],
     [...playStoreItems, ...ksuItems],
-    [
-      // #370: force stop warning hint + detailed hover title
-      {
-        label: '强制关机',
-        description: '除非卡死，不建议用',
-        title: '不等安卓关机，直接结束模拟器；关机后写的数据可能丢，下次开机可能多做一遍磁盘检查',
-        icon: 'i-lucide-zap',
-        color: 'error',
-        onSelect: () => { void togglePower(inst, true) },
-      },
-    ],
+    powerItems,
   ]
 }
 </script>
@@ -561,6 +592,16 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                   >
                     KSU
                   </span>
+                  <button
+                    v-if="inst.adbPort > 0"
+                    type="button"
+                    :title="`ADB ${inst.adb}（点击复制）`"
+                    :aria-label="`复制 ADB 地址 ${inst.adb}`"
+                    class="inline-flex size-4.5 shrink-0 cursor-pointer items-center justify-center rounded-md bg-(--ui-bg-muted) text-(--ui-text-toned) transition-colors hover:bg-(--ui-primary)/15 hover:text-(--ui-primary)"
+                    @click="copyAdb(inst)"
+                  >
+                    <UIcon :name="copiedIndex === inst.index ? 'i-lucide-check' : 'i-lucide-bot'" class="size-3" />
+                  </button>
                   <UBadge v-if="inst.headless" color="neutral" variant="soft" size="xs">无头</UBadge>
                   <UBadge v-if="inst.diagMode" color="warning" variant="subtle" size="xs">诊断模式</UBadge>
                   <UBadge :color="statusMeta(inst.status).color" variant="soft" size="xs">
@@ -579,22 +620,21 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                 </div>
                 <div class="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-(--ui-text-muted)">
                   <span>{{ inst.config.memoryMb / 1024 }} GB · {{ inst.config.cpu }} 核 · {{ inst.config.fps }} Hz · 占 {{ inst.disk.usedGb }} GB</span>
-                  <button
-                    v-if="inst.adbPort > 0"
-                    type="button"
-                    :title="String(inst.adbPort)"
-                    :aria-label="`复制 ADB 地址 ${inst.adb}`"
-                    class="cursor-pointer rounded-md border border-(--ui-border) bg-(--ui-bg-muted) px-1.5 py-0.5 font-mono text-[10px] font-medium text-(--ui-text-toned) hover:border-(--ui-primary) hover:text-(--ui-primary)"
-                    @click="copyAdb(inst)"
-                  >
-                    {{ copiedIndex === inst.index ? '已复制' : 'ADB' }}
-                  </button>
                   <span v-if="inst.status === 'online'">已运行 {{ formatUptime(inst.uptimeMin) }}</span>
                 </div>
               </div>
             </div>
 
             <div class="flex shrink-0 items-center gap-1.5">
+              <UButton
+                v-if="inst.status === 'online'"
+                size="xs"
+                color="neutral"
+                variant="outline"
+                icon="i-lucide-monitor"
+                label="画面"
+                @click="emit('open-viewer', inst)"
+              />
               <UButton
                 size="xs"
                 :color="inst.status === 'online' ? 'neutral' : 'primary'"
@@ -613,13 +653,13 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                 @click="emit('open-settings', inst)"
               />
               <UDropdownMenu :items="menuItems(inst)">
-                <UButton size="xs" color="neutral" variant="ghost" square icon="i-lucide-more-horizontal" />
+                <UButton size="xs" color="neutral" variant="ghost" square icon="i-lucide-more-horizontal" aria-label="更多操作" />
               </UDropdownMenu>
             </div>
           </div>
         </div>
 
-        <!-- CARD GRID -->
+        <!-- CARD GRID (#435 #430: compact card, click screen to boot/view, robot ADB in title, ⋯ on config row) -->
         <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           <template v-for="inst in filteredInstances" :key="inst.index">
             <BorderBeam
@@ -631,14 +671,24 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
             >
               <article class="flex h-full flex-col bg-(--ui-bg-elevated)">
                 <ScreenPreview :instance="inst" />
-                <div class="flex flex-1 flex-col justify-between gap-3 p-4">
-                  <div>
+                <div class="flex flex-1 flex-col justify-between gap-2 px-4 py-3">
+                  <div class="space-y-1">
                     <div class="flex items-center justify-between gap-2">
-                      <div class="flex min-w-0 items-center gap-2">
+                      <div class="flex min-w-0 items-center gap-1.5">
                         <!-- #377: mas_N moved to hover title -->
                         <h2 class="truncate font-semibold text-(--ui-text-highlighted)" :title="`编号 ${inst.index} · ${inst.name}`">
                           {{ inst.title }}
                         </h2>
+                        <button
+                          v-if="inst.adbPort > 0"
+                          type="button"
+                          :title="`ADB ${inst.adb}（点击复制）`"
+                          :aria-label="`复制 ADB 地址 ${inst.adb}`"
+                          class="inline-flex size-4.5 shrink-0 cursor-pointer items-center justify-center rounded-md bg-(--ui-bg-muted) text-(--ui-text-toned) transition-colors hover:bg-(--ui-primary)/15 hover:text-(--ui-primary)"
+                          @click="copyAdb(inst)"
+                        >
+                          <UIcon :name="copiedIndex === inst.index ? 'i-lucide-check' : 'i-lucide-bot'" class="size-3" />
+                        </button>
                         <UBadge v-if="inst.headless" color="neutral" variant="soft" size="xs">无头</UBadge>
                       </div>
                       <UBadge color="warning" variant="soft" size="sm" class="shrink-0">
@@ -646,27 +696,19 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                         {{ inst.status === 'creating' ? '新建中' : '开机中' }}<template v-if="inst.bootProgress > 0"> {{ inst.bootProgress }}%</template>
                       </UBadge>
                     </div>
-                    <p v-if="inst.bootStep" class="mt-2 text-xs text-(--ui-text-toned)">{{ inst.bootStep }}</p>
-                    <UProgress class="mt-2" :model-value="inst.bootProgress || 10" color="warning" size="sm" />
-                  </div>
-                  <div class="flex items-center justify-between border-t border-(--ui-border-muted) pt-3">
-                    <span class="text-xs text-(--ui-text-muted)">
-                      {{ inst.config.memoryMb / 1024 }} GB · {{ inst.config.cpu }} 核 · {{ inst.config.fps }} Hz
-                    </span>
-                    <div class="flex items-center gap-1.5">
-                      <!-- #376: Compact ADB pill hidden when port not yet assigned -->
-                      <button
-                        v-if="inst.adbPort > 0"
-                        type="button"
-                        :title="String(inst.adbPort)"
-                        :aria-label="`复制 ADB 地址 ${inst.adb}`"
-                        class="cursor-pointer rounded-md border border-(--ui-border) bg-(--ui-bg-muted) px-1.5 py-0.5 font-mono text-[10px] font-medium text-(--ui-text-toned) hover:border-(--ui-primary) hover:text-(--ui-primary)"
-                        @click="copyAdb(inst)"
-                      >
-                        {{ copiedIndex === inst.index ? '已复制' : 'ADB' }}
-                      </button>
-                      <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-activity" label="进度" @click="emit('update:activeView', 'activity')" />
+                    <div class="flex items-center justify-between gap-2 text-xs text-(--ui-text-muted)">
+                      <span class="truncate">{{ inst.config.memoryMb / 1024 }} GB · {{ inst.config.cpu }} 核 · {{ inst.config.fps }} Hz</span>
+                      <div class="flex shrink-0 items-center gap-1">
+                        <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-activity" label="进度" @click="emit('update:activeView', 'activity')" />
+                        <UDropdownMenu :items="menuItems(inst)">
+                          <UButton size="xs" color="neutral" variant="ghost" square icon="i-lucide-more-horizontal" aria-label="更多操作" />
+                        </UDropdownMenu>
+                      </div>
                     </div>
+                  </div>
+                  <div class="space-y-1.5">
+                    <p v-if="inst.bootStep" class="truncate text-xs text-(--ui-text-toned)">{{ inst.bootStep }}</p>
+                    <UProgress :model-value="inst.bootProgress || 10" color="warning" size="sm" />
                   </div>
                 </div>
               </article>
@@ -679,10 +721,10 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
               class="border border-(--ui-border) bg-(--ui-bg-elevated) shadow-xs hover:border-(--ui-border-accented) hover:shadow-md"
             >
               <article class="flex h-full flex-col">
-                <ScreenPreview :instance="inst" />
-                <div class="flex flex-1 flex-col justify-between gap-3 p-4">
-                  <div class="space-y-2.5">
-                    <!-- #377 + #315: Clean title row without mas_N subtitle, plain letter G for Play Store -->
+                <ScreenPreview :instance="inst" clickable @activate="onCardScreenActivate(inst)" />
+                <div class="flex flex-1 flex-col gap-2 px-4 py-3">
+                  <div class="space-y-1">
+                    <!-- #377 + #315 + #435: Title row with G / KSU / 18px robot ADB icon -->
                     <div class="flex items-center justify-between gap-2">
                       <div class="flex min-w-0 items-center gap-1.5">
                         <h2
@@ -707,6 +749,16 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                         >
                           KSU
                         </span>
+                        <button
+                          v-if="inst.adbPort > 0"
+                          type="button"
+                          :title="`ADB ${inst.adb}（点击复制）`"
+                          :aria-label="`复制 ADB 地址 ${inst.adb}`"
+                          class="inline-flex size-4.5 shrink-0 cursor-pointer items-center justify-center rounded-md bg-(--ui-bg-muted) text-(--ui-text-toned) transition-colors hover:bg-(--ui-primary)/15 hover:text-(--ui-primary)"
+                          @click="copyAdb(inst)"
+                        >
+                          <UIcon :name="copiedIndex === inst.index ? 'i-lucide-check' : 'i-lucide-bot'" class="size-3" />
+                        </button>
                         <UBadge v-if="inst.headless" color="neutral" variant="soft" size="xs">无头</UBadge>
                         <UBadge v-if="inst.diagMode" color="warning" variant="subtle" size="xs">诊断模式</UBadge>
                       </div>
@@ -716,80 +768,51 @@ function menuItems(inst: Instance): DropdownMenuItem[][] {
                       </UBadge>
                     </div>
 
-                    <!-- #376: Compact config row + right-aligned clickable ADB pill (hover shows port) -->
+                    <!-- #430 + #435: Snug config row right below title + ⋯ menu at right end -->
                     <div class="flex items-center justify-between gap-2 text-xs text-(--ui-text-toned)">
                       <span class="truncate">
                         {{ inst.config.memoryMb / 1024 }} GB · {{ inst.config.cpu }} 核 · {{ inst.config.fps }} Hz · 占 {{ inst.disk.usedGb }} GB
                       </span>
-                      <button
-                        v-if="inst.adbPort > 0"
-                        type="button"
-                        :title="String(inst.adbPort)"
-                        :aria-label="`复制 ADB 地址 ${inst.adb}`"
-                        class="shrink-0 cursor-pointer rounded-md border border-(--ui-border) bg-(--ui-bg-muted) px-1.5 py-0.5 font-mono text-[10px] font-medium text-(--ui-text-toned) transition-colors hover:border-(--ui-primary) hover:text-(--ui-primary)"
-                        @click="copyAdb(inst)"
-                      >
-                        {{ copiedIndex === inst.index ? '已复制' : 'ADB' }}
-                      </button>
-                    </div>
-
-                    <!-- #305: Only proxy optional feature badge on card (Play is 'G' next to title; GLES 3.2 intentionally omitted) -->
-                    <div v-if="inst.proxy.enabled" class="flex flex-wrap items-center gap-1.5">
-                      <UBadge
-                        :color="inst.proxy.health === 'err' ? 'error' : 'success'"
-                        variant="subtle"
-                        size="xs"
-                        icon="i-lucide-globe"
-                      >
-                        {{ inst.proxy.health === 'err' ? '代理断开' : `代理 ${inst.proxy.apps.length} 应用` }}
-                      </UBadge>
-                    </div>
-
-                    <!-- Contextual warnings -->
-                    <div
-                      v-if="inst.disk.low"
-                      class="flex items-center gap-2 rounded-xl bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300"
-                    >
-                      <UIcon name="i-lucide-alert-triangle" class="size-3.5 shrink-0" />
-                      <span class="truncate">{{ inst.disk.warning }}</span>
-                    </div>
-                    <div
-                      v-else-if="inst.proxy.health === 'err'"
-                      class="flex items-center gap-2 rounded-xl bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-300"
-                    >
-                      <UIcon name="i-lucide-wifi-off" class="size-3.5 shrink-0" />
-                      <span class="truncate">{{ inst.proxy.summary }}</span>
+                      <UDropdownMenu :items="menuItems(inst)">
+                        <UButton
+                          size="xs"
+                          color="neutral"
+                          variant="ghost"
+                          square
+                          icon="i-lucide-more-horizontal"
+                          aria-label="更多操作"
+                          class="shrink-0"
+                        />
+                      </UDropdownMenu>
                     </div>
                   </div>
 
-                  <!-- Actions -->
-                  <div class="flex items-center justify-between gap-2 border-t border-(--ui-border-muted) pt-3">
-                    <span class="text-xs text-(--ui-text-muted)">
-                      <template v-if="inst.status === 'online'">已运行 {{ formatUptime(inst.uptimeMin) }}</template>
-                      <template v-else>{{ inst.config.orientation === 'portrait' ? '竖屏实例' : '横屏实例' }}</template>
-                    </span>
+                  <!-- #305: Only proxy optional feature badge on card -->
+                  <div v-if="inst.proxy.enabled" class="flex flex-wrap items-center gap-1.5">
+                    <UBadge
+                      :color="inst.proxy.health === 'err' ? 'error' : 'success'"
+                      variant="subtle"
+                      size="xs"
+                      icon="i-lucide-globe"
+                    >
+                      {{ inst.proxy.health === 'err' ? '代理断开' : `代理 ${inst.proxy.apps.length} 应用` }}
+                    </UBadge>
+                  </div>
 
-                    <div class="flex items-center gap-1.5">
-                      <UButton
-                        size="xs"
-                        :color="inst.status === 'online' ? 'neutral' : 'primary'"
-                        :variant="inst.status === 'online' ? 'soft' : 'solid'"
-                        :icon="inst.status === 'online' ? 'i-lucide-square' : 'i-lucide-play'"
-                        :label="inst.status === 'online' ? '关机' : '开机'"
-                        @click="togglePower(inst)"
-                      />
-                      <UButton
-                        size="xs"
-                        color="neutral"
-                        variant="outline"
-                        icon="i-lucide-settings"
-                        label="设置"
-                        @click="emit('open-settings', inst)"
-                      />
-                      <UDropdownMenu :items="menuItems(inst)">
-                        <UButton size="xs" color="neutral" variant="ghost" square icon="i-lucide-more-horizontal" />
-                      </UDropdownMenu>
-                    </div>
+                  <!-- Contextual warnings -->
+                  <div
+                    v-if="inst.disk.low"
+                    class="flex items-center gap-2 rounded-xl bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300"
+                  >
+                    <UIcon name="i-lucide-alert-triangle" class="size-3.5 shrink-0" />
+                    <span class="truncate">{{ inst.disk.warning }}</span>
+                  </div>
+                  <div
+                    v-else-if="inst.proxy.health === 'err'"
+                    class="flex items-center gap-2 rounded-xl bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-700 dark:text-rose-300"
+                  >
+                    <UIcon name="i-lucide-wifi-off" class="size-3.5 shrink-0" />
+                    <span class="truncate">{{ inst.proxy.summary }}</span>
                   </div>
                 </div>
               </article>
