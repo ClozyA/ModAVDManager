@@ -58,14 +58,18 @@ func (m *Manager) prepareStockProfile(ctx context.Context, in *avd.Instance) (bo
 	g := m.guestIO(ctx, in.Index)
 	restart, err := ksu.EnsureStockProfile(ksu.GuestIO{Shell: g.shell, ADB: g.adb}, profile, dir, ksuTraceOf(bootTiming(ctx)))
 	if err != nil {
-		return false, errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error())
+		return false, errs.WithBootResult(
+			errs.Wrap(errs.LaunchFailed, err, "新引擎 KernelSU 初始化失败："+err.Error()),
+			errs.BootResultKernelSUSetupFailed)
 	}
 	if restart {
 		return true, nil
 	}
 	selected, ok := avd.LookupDeviceProfile(in.DeviceProfile())
 	if !ok || !m.bootModelMatches(ctx, in, selected) {
-		return false, errs.Newf(errs.LaunchFailed, "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动", in.Index, in.DeviceProfile())
+		return false, errs.WithBootResult(
+			errs.Newf(errs.LaunchFailed, "实例 %d：Android 未应用所选机型 %s，请检查 KernelSU 或恢复默认后冷启动", in.Index, in.DeviceProfile()),
+			errs.BootResultKernelSUSetupFailed)
 	}
 	return false, nil
 }
