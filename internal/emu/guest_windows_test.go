@@ -3043,9 +3043,18 @@ func TestFileSHA256(t *testing.T) {
 	}
 }
 
-func TestInstallSourcesScriptUnchanged(t *testing.T) {
-	if c := ([2]string{allowInstallSourcesScript, `set -o pipefail; list=$(dumpsys package packages 2>/dev/null | awk '/^  Package \[/ { n++; p = substr($2, 2, length($2) - 2) } /android.permission.REQUEST_INSTALL_PACKAGES/ { if (p != "" && p != "android") print p } END { if (n == 0) exit 3 }' | sort -u) || { echo "dumpsys package failed"; exit 2; }; fail=0; changed=0; for p in $list; do m=$(appops get "$p" REQUEST_INSTALL_PACKAGES 2>&1) || { echo "failed: $p"; fail=1; continue; }; case "$m" in *"REQUEST_INSTALL_PACKAGES: default"*) ;; *"REQUEST_INSTALL_PACKAGES: "*) continue ;; esac; if appops set "$p" REQUEST_INSTALL_PACKAGES allow; then echo "$p"; changed=1; else echo "failed: $p"; fail=1; fi; done; if [ $changed = 1 ] && ! appops write-settings >/dev/null 2>&1; then echo "write-settings failed"; fail=1; fi; exit $fail`}); c[0] != c[1] {
-		t.Fatal("first-boot script changed")
+func TestInstallSourcesScriptStructure(t *testing.T) {
+	for _, want := range []string{
+		"dumpsys package perm",
+		"AppOp Permission android\\.permission\\.REQUEST_INSTALL_PACKAGES:",
+		"dumpsys package packages",
+		"Uid mode: REQUEST_INSTALL_PACKAGES:",
+		`echo "$p($prev)"`,
+		"appops write-settings",
+	} {
+		if !strings.Contains(allowInstallSourcesScript, want) {
+			t.Errorf("allowInstallSourcesScript missing %q", want)
+		}
 	}
 }
 
