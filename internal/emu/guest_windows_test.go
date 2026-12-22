@@ -3058,6 +3058,46 @@ func TestInstallSourcesScriptStructure(t *testing.T) {
 	}
 }
 
+func TestAllowInstallSourcesLogsInfoWithPriorStates(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var entries []struct {
+		level logx.Level
+		msg   string
+	}
+	m := New(r, logx.New(func(level logx.Level, msg string) {
+		entries = append(entries, struct {
+			level logx.Level
+			msg   string
+		}{level, msg})
+	}))
+	m.ADB.Exec = func(_ context.Context, args []string, out, _ io.Writer) int {
+		_, _ = io.WriteString(out, "com.android.chrome(unset)\ncom.example.store(default)\n")
+		return 0
+	}
+
+	m.allowInstallSources(context.Background(), 2)
+	if len(entries) != 1 {
+		t.Fatalf("got %d log entries, want 1: %+v", len(entries), entries)
+	}
+	if entries[0].level != logx.Info {
+		t.Fatalf("log level = %v, want Info (%q)", entries[0].level, entries[0].msg)
+	}
+	if want := "实例 2 本次允许安装未知应用: com.android.chrome(unset) com.example.store(default)"; entries[0].msg != want {
+		t.Fatalf("log msg = %q, want %q", entries[0].msg, want)
+	}
+}
+
+func TestAllowInstallSourcesNoChangesIsQuiet(t *testing.T) {
+	r, _ := portPlanRoot(t)
+	var count int
+	m := New(r, logx.New(func(logx.Level, string) { count++ }))
+	m.ADB.Exec = func(context.Context, []string, io.Writer, io.Writer) int { return 0 }
+	m.allowInstallSources(context.Background(), 1)
+	if count != 0 {
+		t.Fatalf("expected no log lines when nothing changed, got %d", count)
+	}
+}
+
 // ==================== installerx_windows_test.go ====================
 func TestSetupGuestInstallerRunsThroughSu(t *testing.T) {
 	m, i := opsTestInstance(t)
