@@ -17,6 +17,7 @@ import (
 	"modavd/internal/emu/guesthome"
 	"modavd/internal/emu/guesttune"
 	"modavd/internal/emu/hostlaunch"
+	"modavd/internal/emu/hostsched"
 	"modavd/internal/emu/precheck"
 	emuwatch "modavd/internal/emu/watch"
 	emuwindow "modavd/internal/emu/window"
@@ -157,6 +158,17 @@ func TestStartSerialSendsTheSameCommands(t *testing.T) {
 func startCommands(t *testing.T, parallel bool) ([]string, *StartResult) {
 	withVar(t, &afterBootParallel, parallel)
 	s := newStartRun(t)
+	// Give this guest the whole CPU budget. A fake qemu starting or stopping in
+	// another process must not change idlepoll's spare capacity between runs.
+	path := avd.ConfigPath(s.m.Root, s.i)
+	cfg, err := avd.ReadIni(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Set("hw.cpu.ncore", strconv.Itoa(hostsched.CPUCount(host.L3Groups())))
+	if err := avd.WriteIni(path, cfg); err != nil {
+		t.Fatal(err)
+	}
 	setCap(t, time.Hour)
 	res, err := s.start(context.Background(), nil)
 	if err != nil {
@@ -2650,8 +2662,7 @@ func TestLaunchPlanNextSavedFPS(t *testing.T) {
 // ==================== afterboot_test.go ====================
 func TestSetupOrientationPolicy(t *testing.T) {
 	m, i := opsTestInstance(t)
-	copyTestExe(t, m.Root.AdbExe())
-	startFake(t, m.Root.AdbExe(), "server", m.Root.AdbServerPort())
+	startFakePrivateServer(t, m)
 	t.Setenv(fakeAdbEnv, "client")
 	for _, tc := range []struct {
 		orientation, rotation, fixed string

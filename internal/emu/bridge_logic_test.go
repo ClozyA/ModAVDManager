@@ -116,7 +116,7 @@ func TestStartBridgeUsesInstanceSnapshot(t *testing.T) {
 		{"unknown engine", `{"instances":{"3":{"engine":"future"}}}`, "{}", false},
 		{"unreadable at discovery", "{", "{}", false},
 		{"classic opt-out", classicOff, "{}", false},
-		{"classic default", "{}", classicOff, !root.CurrentPlatform().Linux()},
+		{"classic default", "{}", classicOff, root.CurrentPlatform().SDKEngine() == root.ClassicEngineName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			write(r.MetadataPath(), tc.before)
@@ -165,6 +165,13 @@ func TestNextBridgeLaunchArgs(t *testing.T) {
 	play := &avd.Instance{Engine: engine.Next, Name: "mas_3", Config: avd.NewIni()}
 	play.Config.Set("image.sysdir.1", "system-images/android-37.0/google_apis_playstore/x86_64/")
 	base, err := hostlaunch.NextArgs(play.Name, 20030, 6144, hostlaunch.ArgsOptions{GPUMode: "host", NextPlay: true, NextRamdisk: "rd.img"})
+	if engine.Next.Runtime().Process == engine.DarwinNextProcess {
+		if errs.CodeOf(err) != errs.Unsupported {
+			t.Fatalf("unexpected Mac ramdisk result: %v, %v", base, err)
+		}
+		// Continue exercising insertion with a module-capable launcher fixture.
+		base, err = []string{"-avd", play.Name, "-ramdisk", "rd.img"}, nil
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1018,6 +1025,9 @@ fixture_prop() {
 		dropped  = "unstage\n"
 		rollback = "rollback\n" + dropped
 	)
+	// Every scenario has a private directory and shell. Bound the number of
+	// simultaneous shell process trees even on high-core development machines.
+	slots := make(chan struct{}, 4)
 	for _, tc := range []struct{ name, events string }{
 		{"forward", selected}, {"absent", ""}, {"partial", ""}, {"late", ""}, {"other_entry", ""},
 		{"failed_boot", ""}, {"bad_runner", ""}, {"changed_image", ""}, {"wrong_gate", ""}, {"extra", ""},
@@ -1033,6 +1043,10 @@ fixture_prop() {
 		{"write_error", selected + "libndk_translation.so\n" + rollback}, {"restore_error", selected + "libndk_translation.so\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+
 			dir := t.TempDir()
 			entry := "libndk_translation.so"
 			files := map[string][]byte{
@@ -1061,7 +1075,7 @@ fixture_prop() {
 			case "extra":
 				files["mod/bridge/.unexpected"] = nil
 			case "nested":
-				files["self.mounts"] = append(mounts, []byte("2 1 0:3 / ./lib/libndk_translation.so ro\n")...)
+				files["self.mounts"] = slices.Concat(mounts, []byte("2 1 0:3 / ./lib/libndk_translation.so ro\n"))
 			}
 			files["entry"] = []byte(entry + "\n")
 			for name, data := range files {

@@ -18,7 +18,7 @@ async function harness() {
       return { id: 'j2', kind: 'stop', state: 'running', index: 3 };
     } } },
     'dom.js': Object.fromEntries(['h', 'icon', 'btn', 'ibtn', 'keyed', 'setText', 'attr'].map(k => [k, noop])),
-    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'diskReclaimText', 'gameImportText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
+    'format.js': Object.fromEntries(['label', 'ownTitle', 'defaultName', 'uptime', 'stripInst', 'pct', 'cfgText', 'quoted', 'dur', 'fmtBytes', 'diskCompactText', 'diskReclaimText', 'gameImportText', 'gameStatusText', 'playStoreText', 'ksuText', 'gles32Text', 'softwareSetting'].map(k => [k, noop])),
     'ui.js': { toast: notice => notices.push(notice), toastError: e => { throw e; }, copyText: noop, openMenu: noop, openDialog: noop },
     'forms.js': { openSettings: noop, openDelete: noop },
     'proxy.js': { openProxy: noop, markOf: noop },
@@ -1496,4 +1496,24 @@ test('create cards show only their own countdown and weighted bar, then hold at 
   assert.equal(a.lmsg.textContent, '新建中');
   assert.equal(a.progFill.style.width, '95.0%');
   assert.equal(a.lfill.style.width, '95.0%');
+});
+
+test('failed create cleanup ignores the old instance countdown on both cards', async () => {
+  const h = await settingsHarness();
+  let now = 10000;
+  h.context.Date = class extends Date { static now() { return now; } };
+  const progress = { step: 'create_stop', done: 320, total: 1000 };
+  h.state.jobs.set('j3', { id: 'j3', index: 3, kind: 'create', state: 'running', progress });
+  const card = h.makeCard({ ...h.inst, status: 'creating', create_eta: { end_ms: 15000, total_ms: 20000 } });
+  h.cardsMap().set(3, card);
+  assert.equal(card.progMsg.textContent, '新建中');
+  assert.equal(card.progFill.style.width, '32.0%');
+  now = 30000;
+  h.tickCards();
+  assert.equal(card.progFill.style.width, '32.0%');
+  assert.equal(card.lfill.style.width, '32.0%');
+  progress.create_eta = { end_ms: 33000, total_ms: 20000 };
+  h.tickCards();
+  assert.equal(card.progMsg.textContent, '新建中，约剩 3 秒');
+  assert.equal(card.progFill.style.width, '85.0%');
 });

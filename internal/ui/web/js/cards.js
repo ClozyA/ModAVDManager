@@ -313,7 +313,8 @@ function renderProgress(c, line, n) {
 // The job and the cross-process status carry the same clock. A quiet step
 // (e.g. shutdown) needs no extra server events to count down.
 function renderCreateProgress(c, inst, progress, now) {
-  const eta = progress?.create_eta ?? inst.create_eta;
+  // Cleanup after a failed setup clears the job clock before the next instance refresh.
+  const eta = progress?.create_eta ?? (progress?.step === 'create_stop' ? null : inst.create_eta);
   const done = pct(progress) ?? inst.creation_progress ?? 0;
   const left = eta?.total_ms > 0 ? Math.max(0, eta.end_ms - now) : null;
   const elapsed = left == null ? 0 : 100 * (1 - left / eta.total_ms);
@@ -587,6 +588,10 @@ function menuItems(c) {
         hint: t('除非卡死，不建议用'),
         title: t('直接结束模拟器，不等安卓关机。最后一次同步后写入的数据可能丢失，下次开机可能会额外检查磁盘。') },
     { sep: true },
+    S.info?.game_sessions && can(inst, 'boot') && { label: t('启动游戏…'), icon: 'screen',
+      disabled: fresh || busy || !!v.kind || !!inst.busy || !!inst.bridge_recovery || !!gate,
+      hint: inst.bridge_recovery ? t('请先恢复执行桥') : bootGateHint(gate),
+      run: async () => (await import('./play.js')).openGame(inst) },
     !!(S.list && S.list.game_import_supported) && { label: t('从模拟器导入游戏…'), icon: 'download', disabled: inst.status !== 'online' || !!v.kind, run: async () => (await import('./game-import.js')).openGameImport(i) },
     { label: t('安装 APK…'), icon: 'download', disabled: inst.status !== 'online' || v.kind === 'install', run: () => pickApk(i) },
     ...(can(inst, 'store') ? storeItems(inst, i, fresh || busy || !!v.kind) : []),

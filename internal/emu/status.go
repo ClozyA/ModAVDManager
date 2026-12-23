@@ -26,7 +26,7 @@ import (
 // statusBooted is the getprop of instanceInfo; a test replaces it. answered: adb reached the guest at all (the
 // getprop ran, whatever it printed); false when the device is offline or unknown to the server.
 var statusBooted = func(m *Manager, ctx context.Context, i int) (booted, answered bool) {
-	return m.bootProbe(ctx, i, statusAdbTimeout, true)
+	return m.ADB.BootStatus(ctx, m.Root.Ports().Serial(i), statusAdbTimeout)
 }
 
 // closingItself: a running, not booted instance that no modavd is starting, stopping or bridging is going down by
@@ -209,7 +209,9 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 		closing = !info.Booted && m.closingItself(i, *p, answered, time.Now())
 		// Only for a running instance: the name is per console port, not per root, so an offline instance would
 		// report another root's mapping on the same port.
-		info.Screencap.ShmReady = host.SharedMemoryExists(info.Screencap.Shm)
+		if runtimeMode.Process != engine.DarwinNextProcess {
+			info.Screencap.ShmReady = host.SharedMemoryExists(info.Screencap.Shm)
+		}
 	}
 	startHeld := m.lockHeld(i, "start")
 	view := emuboot.Project(emuboot.Observation{
@@ -229,6 +231,15 @@ func (m *Manager) instanceInfoSnapshot(ctx context.Context, in *avd.Instance, p 
 	info.Status, info.Busy, info.ClosingItself = Status(view.Status), view.Busy, view.ClosingItself
 	info.SetupStep, info.SetupProgress, info.SetupUnfinished = view.SetupStep, view.SetupProgress, view.SetupUnfinished
 	info.BootProgress = view.BootProgress
+	if runtimeMode.Process == engine.DarwinNextProcess {
+		info.Screencap = Screencap{}
+		if p == nil && info.Status == StatusOffline && m.nextLeasePresent(i) {
+			info.Status, info.Busy = StatusStarting, "starting"
+			if lease, err := m.Root.ReadNextLease(i); err == nil && lease.Phase == "draining" {
+				info.Busy = "stopping"
+			}
+		}
+	}
 
 	cfg, meta := m.instanceConfig(in)
 	info.Config = cfg

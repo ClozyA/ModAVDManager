@@ -71,6 +71,7 @@ const (
 	KeyGfxWatchdogPatch  = "guest.gfx_watchdog_patch"
 	KeyNDKTablePatch     = "guest.ndk_table_patch"
 	KeyNextKernelSU      = "guest.next_kernelsu"
+	KeyNextTranslator    = "guest.next_translator"
 	KeyNextBalloon       = "guest.next_balloon"
 	KeyNextMinitouch     = "guest.next_minitouch"
 	KeyNextAppRoot       = "guest.next_app_root"
@@ -156,6 +157,7 @@ type Settings struct {
 	// LaunchPrefetch replays the last-played game's start-up reads into the guest page cache after a boot
 	LaunchPrefetch   bool
 	NextKernelSU     string
+	NextTranslator   string
 	NextBalloon      string
 	NextMinitouch    string
 	NextHostComposer string
@@ -352,6 +354,12 @@ var options = []option{
 		zh:    "新引擎 Google Play 镜像开机加载 KernelSU，允许 adb shell 使用 root，默认不给应用。改成 off 可用原版系统，跳过需要 root 的开机步骤。",
 		en:    "Load KernelSU on the next engine's Google Play image. The adb shell gets root access. Apps get none by default. Set off to boot the stock system and skip steps that require root.",
 		field: func(s *Settings) any { return &s.NextKernelSU },
+	},
+	{
+		key: KeyNextTranslator, values: []string{AutoValue, "google", "digitalis"}, auto: "google", autoZh: "Google", autoEn: "Google",
+		zh:    "Linux 新引擎的 Google Play 实例默认使用 Google ARM64 转译器。试用 Digitalis 还需安装组件并显式设置 next_kernelsu = \"on\"，这会允许 adb shell 使用 root。改回 google 后冷启动即可恢复。",
+		en:    "Linux Next Google Play instances use the Google ARM64 translator by default. To try Digitalis, install its files and explicitly set next_kernelsu = \"on\". This gives adb shell root access. Set google and cold boot to restore the default.",
+		field: func(s *Settings) any { return &s.NextTranslator },
 	},
 	{
 		key: KeyNextBalloon, values: []string{AutoValue, "on", "off"}, auto: "on", autoZh: "开", autoEn: "on",
@@ -1059,6 +1067,9 @@ func Template(k engine.Kind) []byte {
 
 // Only the new engine's template lists its KernelSU, balloon, minitouch and app root switches.
 func inTemplate(o option, k engine.Kind) bool {
+	if o.key == KeyNextTranslator {
+		return k == engine.Next && k.Runtime().Process == engine.LinuxNextProcess
+	}
 	return (o.key != KeyNextKernelSU && o.key != KeyNextBalloon && o.key != KeyNextMinitouch && o.key != KeyNextAppRoot && o.key != KeyNextHostComposer) || k == engine.Next
 }
 
